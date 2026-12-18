@@ -255,6 +255,41 @@ class UpdateHistoryTest extends UpdateHistoryTestBase {
       }
     }
 
+    "getRecordTimeRangesByMigrationId and getMigrationIds" should {
+
+      "exclude imports from ranges but include import-only migrations in the IDs" in {
+        val importOnlyMigration = 5L
+        val store1 = mkStore(party1, migration1, participant1)
+        val store2 = mkStore(party1, migration2, participant1)
+        val importOnlyStore = mkStore(party1, importOnlyMigration, participant1)
+        for {
+          _ <- initStore(store1)
+          emptyRanges <- store1.getRecordTimeRangesByMigrationId()
+          emptyIds <- store1.getMigrationIds()
+          tx <- create(domain1, cid1, offset1, party1, store1, time(1))
+          _ <- unassign(domain1, domain2, cid1, offset2, party1, 1L, "u1", store1, time(3))
+          _ <- initStore(store2)
+          _ <- importUpdate(tx, offset1, store2)
+          _ <- create(domain2, cid2, offset2, party1, store2, time(5))
+          _ <- initStore(importOnlyStore)
+          _ <- importUpdate(tx, offset1, importOnlyStore)
+          _ <- moveToLegacyTables(store2.historyId, time(2))
+          _ <- forgetLastLegacyRecordTime(store2.historyId)
+          reopenedStore = mkStore(party1, importOnlyMigration, participant1)
+          ranges <- reopenedStore.getRecordTimeRangesByMigrationId()
+          ids <- reopenedStore.getMigrationIds()
+        } yield {
+          emptyRanges shouldBe empty
+          emptyIds shouldBe empty
+          ranges shouldBe Map(
+            migration1 -> DomainRecordTimeRange(time(1), time(3)),
+            migration2 -> DomainRecordTimeRange(time(5), time(5)),
+          )
+          ids shouldBe Set(migration1, migration2, importOnlyMigration)
+        }
+      }
+    }
+
     "getEarliestUpdateAfter and deleteEarlierUpdates" should {
 
       "find the earliest update in an earlier migration, and keep the import updates of later ones" in {

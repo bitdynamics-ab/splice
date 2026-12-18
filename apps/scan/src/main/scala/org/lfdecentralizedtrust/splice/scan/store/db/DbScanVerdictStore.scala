@@ -3,6 +3,8 @@
 package org.lfdecentralizedtrust.splice.scan.store.db
 
 import com.digitalasset.nonempty.NonEmpty
+import org.lfdecentralizedtrust.splice.util.DomainRecordTimeRange
+import org.lfdecentralizedtrust.splice.store.db.MigrationRecordTimeQueries
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
 import org.lfdecentralizedtrust.splice.data.CantonTimestampExtensions.*
 import com.digitalasset.canton.sequencer.admin.{v30 as seqv30}
@@ -777,6 +779,24 @@ class DbScanVerdictStore(
           }
       case _ => Future.successful(Map.empty)
     }
+
+  def getRecordTimeRangesByMigrationId()(implicit
+      tc: TraceContext
+  ): Future[Map[Long, DomainRecordTimeRange]] =
+    storage
+      .query(
+        MigrationRecordTimeQueries
+          .ranges(Tables.verdicts, historyId, includeImportUpdates = false)
+          .as[(Long, CantonTimestamp, CantonTimestamp)],
+        "scanVerdict.getRecordTimeRangesByMigrationId",
+      )
+      .map(
+        _.iterator
+          .map { case (migrationId, min, max) =>
+            migrationId -> DomainRecordTimeRange(min, max)
+          }
+          .toMap
+      )
 
   def maxVerdictRecordTime(migrationId: Long)(implicit
       tc: TraceContext

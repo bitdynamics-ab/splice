@@ -23,6 +23,7 @@ import io.circe.Json
 import org.lfdecentralizedtrust.splice.scan.config.AnalyzableTimeWindowConfig
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
+import org.lfdecentralizedtrust.splice.util.DomainRecordTimeRange
 
 import scala.concurrent.Future
 
@@ -946,6 +947,42 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         latest <- ctx.eventStore.getLatestEventRecordTime(domainMigrationId)(traceContext)
       } yield {
         latest shouldBe None
+      }
+    }
+  }
+
+  "DbScanVerdictStore.getRecordTimeRangesByMigrationId" should {
+
+    "return a separate range for each migration even when record times overlap" in {
+      val t1 = CantonTimestamp.Epoch.plusSeconds(1L)
+      val t2 = t1.plusSeconds(1L)
+      val t3 = t2.plusSeconds(1L)
+      val t4 = t3.plusSeconds(1L)
+      for {
+        first <- newEventStore(timeStart = t1)
+        second <- newEventStore(migrationId = nextDomainMigrationId, timeStart = t1)
+        emptyRanges <- second.verdictStore.getRecordTimeRangesByMigrationId()
+        _ <- insertVerdict(first.verdictStore, "first-min", t1)
+        _ <- insertVerdict(
+          second.verdictStore,
+          "second-min",
+          t2,
+          migrationId = nextDomainMigrationId,
+        )
+        _ <- insertVerdict(first.verdictStore, "first-max", t3)
+        _ <- insertVerdict(
+          second.verdictStore,
+          "second-max",
+          t4,
+          migrationId = nextDomainMigrationId,
+        )
+        ranges <- second.verdictStore.getRecordTimeRangesByMigrationId()
+      } yield {
+        emptyRanges shouldBe empty
+        ranges shouldBe Map(
+          domainMigrationId -> DomainRecordTimeRange(t1, t3),
+          nextDomainMigrationId -> DomainRecordTimeRange(t2, t4),
+        )
       }
     }
   }

@@ -34,6 +34,7 @@ import org.lfdecentralizedtrust.splice.store.db.{
   AdvisoryLockIds,
   AdvisoryLocks,
   InternedStringStore,
+  MigrationRecordTimeQueries,
 }
 import db.AsUpdateReturning.*
 import org.lfdecentralizedtrust.splice.util.{
@@ -2154,6 +2155,36 @@ class UpdateHistory private (
       .sequentialTraverse(updateTables)(range)
       .map(_.foldMap(identity))
   }
+
+  def getRecordTimeRangesByMigrationId()(implicit
+      tc: TraceContext
+  ): Future[Map[Long, DomainRecordTimeRange]] =
+    recordTimeRangesByMigrationId(includeImportUpdates = false)
+
+  def getMigrationIds()(implicit tc: TraceContext): Future[Set[Long]] =
+    recordTimeRangesByMigrationId(includeImportUpdates = true).map(_.keySet)
+
+  private def recordTimeRangesByMigrationId(includeImportUpdates: Boolean)(implicit
+      tc: TraceContext
+  ): Future[Map[Long, DomainRecordTimeRange]] =
+    MonadUtil
+      .sequentialTraverse(updateTables.forgetNE.flatMap(historyTablesToQuery(_))) { table =>
+        storage
+          .query(
+            MigrationRecordTimeQueries
+              .ranges(table, historyId, includeImportUpdates)
+              .as[(Long, CantonTimestamp, CantonTimestamp)],
+            s"getRecordTimeRangesByMigrationId.$table",
+          )
+          .map(
+            _.iterator
+              .map { case (migrationId, min, max) =>
+                migrationId -> DomainRecordTimeRange(min, max)
+              }
+              .toMap
+          )
+      }
+      .map(_.foldMap(identity))
 
   /** Returns the record time range of sequenced events excluding ACS imports after a HDM,
     * or None if there are no sequenced events for the given migration id.
