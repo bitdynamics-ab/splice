@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.scan.admin.http
 import cats.data.{NonEmptyList, NonEmptyVector, OptionT}
 import cats.implicits.catsSyntaxOptionId
 import cats.syntax.either.*
+import cats.syntax.semigroup.*
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.daml.lf.value.json.ApiCodecCompressed
 import com.digitalasset.canton.data.CantonTimestamp
@@ -122,6 +123,7 @@ import org.lfdecentralizedtrust.splice.store.{
   AppStore,
   AppStoreWithIngestion,
   HistoricalVotesStore,
+  MigrationIdResolution,
   PageLimit,
   TimestampWithMigrationId,
   UpdateHistory,
@@ -721,6 +723,31 @@ class HttpScanHandler(
     }
   }
 
+  private def queryHistoryAfter[T](
+      after: Option[definitions.UpdateHistoryRequestAfter],
+      resolveMigrationId: CantonTimestamp => Future[MigrationIdResolution],
+  )(query: Option[TimestampWithMigrationId] => Future[Seq[T]]): Future[Seq[T]] =
+    after match {
+      case None => query(None)
+      case Some(cursor) =>
+        val afterRecordTime = parseTimestamp(cursor.afterRecordTime)
+        cursor.afterMigrationId match {
+          case Some(id) => query(Some(TimestampWithMigrationId(afterRecordTime, id)))
+          case None =>
+            resolveMigrationId(afterRecordTime).flatMap {
+              case MigrationIdResolution.Unique(id) =>
+                query(Some(TimestampWithMigrationId(afterRecordTime, id)))
+              case MigrationIdResolution.NotFound => Future.successful(Vector.empty)
+              case MigrationIdResolution.Ambiguous(ids) =>
+                Future.failed(
+                  HttpErrorHandler.badRequest(
+                    s"Record time $afterRecordTime is ambiguous across migrations ${ids.toList.mkString(", ")}; specify after_migration_id"
+                  )
+                )
+            }
+        }
+    }
+
   def getUpdateHistory(
       after: Option[definitions.UpdateHistoryRequestAfter] = None,
       pageSize: Int,
@@ -730,28 +757,31 @@ class HttpScanHandler(
       extracted: TraceContext,
   ): Future[Vector[definitions.UpdateHistoryItem]] = {
     implicit val tc: TraceContext = extracted
-    val afterO = after.map { after =>
-      val afterRecordTime = parseTimestamp(after.afterRecordTime)
-      TimestampWithMigrationId(
-        afterRecordTime,
-        after.afterMigrationId,
-      )
-    }
-    confirmBackfillingIsCompleteThen(updateHistory) {
-      for {
-        txs <-
-          if (includeImportUpdates)
-            updateHistory.getAllUpdates(
-              afterO,
-              PageLimit.tryCreate(pageSize, updateHistoryMaxPageSize),
-            )
-          else
-            updateHistory.getUpdatesWithoutImportUpdates(
-              afterO,
-              PageLimit.tryCreate(pageSize, updateHistoryMaxPageSize),
-            )
-      } yield txs
+    def resolveMigrationId(afterRecordTime: CantonTimestamp): Future[MigrationIdResolution] = {
+      def resolveFromRanges = updateHistory
+        .getRecordTimeRangesByMigrationId()
         .map(
+          MigrationIdResolution.resolveMigrationIdForAfter(_, afterRecordTime)
+        )
+      if (includeImportUpdates && afterRecordTime == CantonTimestamp.MinValue)
+        updateHistory.getMigrationIds().flatMap { ids =>
+          ids.toList.sorted match {
+            case first :: second :: rest =>
+              Future
+                .successful(MigrationIdResolution.Ambiguous(NonEmptyList(first, second :: rest)))
+            case _ => resolveFromRanges
+          }
+        }
+      else resolveFromRanges
+    }
+
+    confirmBackfillingIsCompleteThen(updateHistory) {
+      val limit = PageLimit.tryCreate(pageSize, updateHistoryMaxPageSize)
+      queryHistoryAfter(after, resolveMigrationId) { afterO =>
+        if (includeImportUpdates) updateHistory.getAllUpdates(afterO, limit)
+        else updateHistory.getUpdatesWithoutImportUpdates(afterO, limit)
+      }.map(
+        _.map(
           ScanHttpEncodings.encodeUpdate(
             _,
             encoding = encoding,
@@ -759,8 +789,8 @@ class HttpScanHandler(
             hashInclusionPolicy = ExternalHashInclusionPolicy.ApplyThreshold,
             externalTransactionHashThresholdTime = externalTransactionHashThresholdTime,
           )
-        )
-        .toVector
+        ).toVector
+      )
     }
   }
 
@@ -936,18 +966,24 @@ class HttpScanHandler(
       extracted: TraceContext,
   ): Future[Vector[definitions.EventHistoryItem]] = {
     implicit val tc: TraceContext = extracted
-    val afterO = after.map { a =>
-      val afterRecordTime = parseTimestamp(a.afterRecordTime)
-      TimestampWithMigrationId(afterRecordTime, a.afterMigrationId)
-    }
+    def resolveMigrationId(afterRecordTime: CantonTimestamp): Future[MigrationIdResolution] =
+      updateHistory
+        .getRecordTimeRangesByMigrationId()
+        .zip(eventStore.verdictStore.getRecordTimeRangesByMigrationId())
+        .map { case (updates, verdicts) =>
+          MigrationIdResolution.resolveMigrationIdForAfter(updates |+| verdicts, afterRecordTime)
+        }
 
     confirmBackfillingIsCompleteThen(updateHistory) {
+      val limit = PageLimit.tryCreate(pageSize, updateHistoryMaxPageSize)
       for {
-        events <- eventStore.getEvents(
-          afterO = afterO,
-          currentMigrationId = updateHistory.domainMigrationId,
-          limit = PageLimit.tryCreate(pageSize, updateHistoryMaxPageSize),
-        )
+        events <- queryHistoryAfter(after, resolveMigrationId) { afterO =>
+          eventStore.getEvents(
+            afterO = afterO,
+            currentMigrationId = updateHistory.domainMigrationId,
+            limit = limit,
+          )
+        }
         verdictRowIds = events.flatMap { case (verdictWithViewsO, _) =>
           verdictWithViewsO.map { case (v, _) => v.rowId }
         }
@@ -1310,19 +1346,9 @@ class HttpScanHandler(
     }
   }
 
-  private def getSnapshotRecordTimeAtOrBefore(migrationId: Long, before: CantonTimestamp)(implicit
-      tc: TraceContext
-  ): Future[Option[CantonTimestamp]] =
-    OptionT(
-      snapshotStore
-        .lookupSnapshotAtOrBefore(migrationId, before, onlyIndexed = true)
-    ).map {
-      _.snapshotRecordTime
-    }.value
-
   override def getDateOfMostRecentSnapshotBefore(
       respond: ScanResource.GetDateOfMostRecentSnapshotBeforeResponse.type
-  )(before: OffsetDateTime, migrationId: Long)(
+  )(before: OffsetDateTime, migrationId: Option[Long])(
       extracted: TraceContext
   ): Future[ScanResource.GetDateOfMostRecentSnapshotBeforeResponse] = {
     implicit val tc: TraceContext = extracted
@@ -1353,7 +1379,7 @@ class HttpScanHandler(
 
   override def getDateOfFirstSnapshotAfter(
       respond: ScanResource.GetDateOfFirstSnapshotAfterResponse.type
-  )(after: OffsetDateTime, migrationId: Long)(
+  )(after: OffsetDateTime, migrationId: Option[Long])(
       extracted: TraceContext
   ): Future[ScanResource.GetDateOfFirstSnapshotAfterResponse] = {
     implicit val tc: TraceContext = extracted
@@ -1431,7 +1457,7 @@ class HttpScanHandler(
                 .recordTime
             )
           lastSnapshot <- snapshotStore.lookupSnapshotAtOrBefore(
-            snapshotStore.currentMigrationId,
+            Some(snapshotStore.currentMigrationId),
             snapshotTime,
           )
           _ <-
@@ -1464,10 +1490,10 @@ class HttpScanHandler(
   }
 
   private def queryWithOptionalAtOrBefore[S, T](
-      migrationId: Long,
+      migrationId: Option[Long],
       recordTime: OffsetDateTime,
       recordTimeIsAtOrBefore: Boolean,
-      exactQuery: CantonTimestamp => Future[S],
+      exactQuery: (Option[Long], CantonTimestamp) => Future[S],
       toResponse: S => T,
       labels: SnapshotQueryLabels,
   )(implicit tc: TraceContext): Future[Either[String, T]] = {
@@ -1476,16 +1502,20 @@ class HttpScanHandler(
     val recordTimeTs = Codec.tryDecode(Codec.OffsetDateTime)(recordTime)
     if (recordTimeIsAtOrBefore) {
       val snapshotQueryResult = for {
-        resolvedRecordTime <- OptionT(getSnapshotRecordTimeAtOrBefore(migrationId, recordTimeTs))
-        _ = logSnapshotAccess(labels, resolvedRecordTime)
-        snapshotQueryResult <- OptionT.liftF(exactQuery(resolvedRecordTime))
+        snapshot <- OptionT(
+          snapshotStore.lookupSnapshotAtOrBefore(migrationId, recordTimeTs, onlyIndexed = true)
+        )
+        _ = logSnapshotAccess(labels, snapshot.snapshotRecordTime)
+        snapshotQueryResult <- OptionT.liftF(
+          exactQuery(Some(snapshot.migrationId), snapshot.snapshotRecordTime)
+        )
       } yield snapshotQueryResult
       snapshotQueryResult.fold[Either[String, T]](
         Left(s"No snapshots found before $recordTime")
       )(res => Right(toResponse(res)))
     } else {
       logSnapshotAccess(labels, recordTimeTs)
-      exactQuery(recordTimeTs).map(res => Right(toResponse(res)))
+      exactQuery(migrationId, recordTimeTs).map(res => Right(toResponse(res)))
     }
   }
 
@@ -1514,7 +1544,7 @@ class HttpScanHandler(
 
   private def acsSnapshotQuery[T](
       operation: String,
-      migrationId: Long,
+      migrationId: Option[Long],
       recordTime: java.time.OffsetDateTime,
       recordTimeIsAtOrBefore: Boolean,
       after: Option[AcsSnapshotStore.QueryAcsSnapshotPaginationToken],
@@ -1527,7 +1557,7 @@ class HttpScanHandler(
   ): Future[Either[String, T]] = {
     val boundedPartyIds = maxSizeOrFail("party_ids", partyIds getOrElse Vector.empty)
     val boundedTemplates = maxSizeOrFail("templates", templates getOrElse Vector.empty)
-    def exactQuery(recordTimeTs: CantonTimestamp) = snapshotStore
+    def exactQuery(migrationId: Option[Long], recordTimeTs: CantonTimestamp) = snapshotStore
       .queryAcsSnapshot(
         migrationId,
         recordTimeTs,
@@ -1564,7 +1594,6 @@ class HttpScanHandler(
   }
 
   private def toAcsV2Response(
-      migrationId: Long,
       damlValueEncoding: Option[DamlValueEncoding],
       result: QueryAcsSnapshotResult,
   )(implicit
@@ -1575,7 +1604,7 @@ class HttpScanHandler(
     )
     definitions.AcsResponseV2(
       Codec.encode(result.snapshotRecordTime),
-      migrationId,
+      result.migrationId,
       result.createdEventsInPage
         .map(event =>
           encodings.javaToHttpActiveContract(
@@ -1595,7 +1624,7 @@ class HttpScanHandler(
 
     def toResponse(result: QueryAcsSnapshotResult) = {
       ScanResource.GetAcsSnapshotAtV2ResponseOK(
-        toAcsV2Response(body.migrationId, body.damlValueEncoding, result)
+        toAcsV2Response(body.damlValueEncoding, result)
       )
     }
     val opId = "getAcsSnapshotAtV2"
@@ -1624,7 +1653,7 @@ class HttpScanHandler(
 
   private def holdingStateQuery[T](
       operation: String,
-      migrationId: Long,
+      migrationId: Option[Long],
       recordTime: java.time.OffsetDateTime,
       recordTimeIsAtOrBefore: Boolean,
       after: Option[AcsSnapshotStore.QueryAcsSnapshotPaginationToken],
@@ -1636,7 +1665,7 @@ class HttpScanHandler(
   ): Future[Either[String, T]] = {
     val boundedOwnerPartyIds =
       nonEmptyOrFail("owner_party_ids", maxSizeOrFail("owner_party_ids", ownerPartyIds))
-    def exactQuery(recordTimeTs: CantonTimestamp) = snapshotStore
+    def exactQuery(migrationId: Option[Long], recordTimeTs: CantonTimestamp) = snapshotStore
       .getHoldingsState(
         migrationId,
         recordTimeTs,
@@ -1669,7 +1698,7 @@ class HttpScanHandler(
     implicit val tc: TraceContext = extracted
     def toResponse(result: QueryAcsSnapshotResult) =
       ScanResource.GetHoldingsStateAtV2ResponseOK(
-        toAcsV2Response(body.migrationId, body.damlValueEncoding, result)
+        toAcsV2Response(body.damlValueEncoding, result)
       )
     val opId = "getHoldingsStateAtV2"
     withSpan(s"$workflowId.$opId") { _ => _ =>
@@ -1709,7 +1738,7 @@ class HttpScanHandler(
       val boundedPartyIds =
         nonEmptyOrFail("owner_party_ids", maxSizeOrFail("owner_party_ids", partyIds))
 
-      def exactQuery(recordTimeTs: CantonTimestamp) = for {
+      def exactQuery(migrationId: Option[Long], recordTimeTs: CantonTimestamp) = for {
         round <- asOfRound match {
           case Some(round) => Future.successful(round)
           case None =>
@@ -1800,7 +1829,7 @@ class HttpScanHandler(
       // response only exposes totalUnlockedCoin, totalLockedCoin, and totalCoinHoldings, all
       // of which are sums of amulet.amount.initialAmount and do not depend on the round.
       // Any value for asOfRound therefore yields the same v1 result; we pass 0 as a sentinel.
-      def exactQuery(recordTimeTs: CantonTimestamp) =
+      def exactQuery(migrationId: Option[Long], recordTimeTs: CantonTimestamp) =
         snapshotStore
           .getHoldingsSummary(
             migrationId,

@@ -49,14 +49,15 @@ class AcsSnapshotBulkStorageWriterFromDb(
   override def getNextSnapshotAfter(
       last: TimestampWithMigrationId
   )(implicit tc: TraceContext): Future[Option[TimestampWithMigrationId]] =
-    OptionT(acsSnapshotStore.lookupSnapshotAfter(last.migrationId, last.timestamp)).subflatMap {
-      snapshot =>
-        if (snapshot.indexesCreated) {
-          Some(TimestampWithMigrationId(snapshot.snapshotRecordTime, snapshot.migrationId))
-        } else {
-          logger.debug(s"Snapshot $snapshot is not yet indexed, so we cannot query it.")
-          None
-        }
+    OptionT(
+      acsSnapshotStore.lookupSnapshotAfter(Some(last.migrationId), last.timestamp)
+    ).subflatMap { snapshot =>
+      if (snapshot.indexesCreated) {
+        Some(TimestampWithMigrationId(snapshot.snapshotRecordTime, snapshot.migrationId))
+      } else {
+        logger.debug(s"Snapshot $snapshot is not yet indexed, so we cannot query it.")
+        None
+      }
     }.value
 
   override def shouldProcessSnapshot(snapshot: TimestampWithMigrationId)(implicit

@@ -123,7 +123,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
         s3Objects <- bucketConnection.listObjects
         allContracts <- store
           .queryAcsSnapshot(
-            0,
+            Some(0),
             ts,
             None,
             HardLimit.tryCreate(acsSnapshotSize, acsSnapshotSize),
@@ -443,10 +443,12 @@ class AcsSnapshotBulkStorageWriterFromDbTest
         )
       val firstInNewMigration = lastInOldMigration.timestamp.plus(java.time.Duration.ofDays(1))
       val store = mock[AcsSnapshotStore]
-      when(store.lookupSnapshotAfter(anyLong, any[CantonTimestamp])(any[TraceContext]))
+      when(store.lookupSnapshotAfter(any[Option[Long]], any[CantonTimestamp])(any[TraceContext]))
         .thenReturn(Future.successful(None))
       when(
-        store.lookupSnapshotAfter(eqTo(0L), eqTo(lastInOldMigration.timestamp))(any[TraceContext])
+        store.lookupSnapshotAfter(eqTo(Some(0L)), eqTo(lastInOldMigration.timestamp))(
+          any[TraceContext]
+        )
       ).thenReturn(Future.successful(Some(snapshotRow(firstInNewMigration, migrationId = 1L))))
       val updateHistory = mock[UpdateHistory]
       when(updateHistory.getLowestMigrationForRecordTime(any[CantonTimestamp])(any[TraceContext]))
@@ -603,7 +605,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
       val partyId = mkPartyId("alice")
       when(
         store.queryAcsSnapshot(
-          anyLong,
+          any[Option[Long]],
           any[CantonTimestamp],
           any[Option[AcsSnapshotStore.QueryAcsSnapshotPaginationToken]],
           any[Limit],
@@ -683,7 +685,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
 
       when(
         store.lookupSnapshotAfter(
-          anyLong,
+          any[Option[Long]],
           any[CantonTimestamp],
         )(any[TraceContext])
       ).thenAnswer {

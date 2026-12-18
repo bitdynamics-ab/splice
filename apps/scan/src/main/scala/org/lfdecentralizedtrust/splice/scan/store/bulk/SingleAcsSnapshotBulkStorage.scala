@@ -50,7 +50,7 @@ class SingleAcsSnapshotBulkStorage(
   ): Future[(Position, Vector[SpliceCreatedEvent])] = {
     for {
       snapshot <- acsSnapshotStore.queryAcsSnapshot(
-        timestamp.migrationId,
+        Some(timestamp.migrationId),
         snapshot = timestamp.timestamp,
         after,
         PageLimit.tryCreate(appConfig.dbReadChunkSize),

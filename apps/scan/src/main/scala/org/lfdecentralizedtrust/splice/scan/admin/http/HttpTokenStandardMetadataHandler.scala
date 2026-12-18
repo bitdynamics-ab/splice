@@ -66,7 +66,7 @@ class HttpTokenStandardMetadataHandler(
     for {
       latestSnapshot <- OptionT(
         acsSnapshotStore.lookupSnapshotAtOrBefore(
-          acsSnapshotStore.currentMigrationId,
+          Some(acsSnapshotStore.currentMigrationId),
           CantonTimestamp.now(),
         )
       )

@@ -15,6 +15,11 @@
       so the `PARTICIPANT_CPUS` and `VALIDATOR_CPUS` environment variables are no longer used.
       The default participant memory limit (`PARTICIPANT_MEMORY`) is now 16G (was 20G).
 
+  - Scan and Scan-Proxy
+
+    - Migration IDs are optional in Scan update, event, ACS snapshot and holdings requests, and in Scan-Proxy holdings summary requests.
+      Scan infers the migration ID from the requested record time and returns HTTP 400 when the match is ambiguous.
+
   - SV App
 
     - SV participants are always connected only to their own sequencer now after onboarding,

@@ -17,11 +17,14 @@ trait ScanTestUtil {
 
   def latestEventHistoryCursor(
       scan: ScanAppReference,
-      startAfter: Option[(Long, String)] = None,
+      startAfter: Option[(Option[Long], String)] = None,
       pageLimit: Int = 1000,
-  ): (Long, String) = {
+  ): (Option[Long], String) = {
     @annotation.tailrec
-    def go(after: Option[(Long, String)], acc: Option[(Long, String)]): Option[(Long, String)] = {
+    def go(
+        after: Option[(Option[Long], String)],
+        acc: Option[(Option[Long], String)],
+    ): Option[(Option[Long], String)] = {
       val page = scan.getEventHistory(
         count = pageLimit,
         after = after,
@@ -37,22 +40,22 @@ trait ScanTestUtil {
         }
       }
     }
-    go(startAfter, None).getOrElse((0L, ""))
+    go(startAfter, None).getOrElse((Some(0L), ""))
   }
 
   // (migrationId, recordTime) for an event item
-  private def cursorOf(item: EventHistoryItem): Option[(Long, String)] = {
-    val updateCursor: Option[(Long, String)] = item.update.flatMap {
+  private def cursorOf(item: EventHistoryItem): Option[(Option[Long], String)] = {
+    val updateCursor: Option[(Option[Long], String)] = item.update.flatMap {
       case UpdateHistoryTransactionV2(tx) =>
-        Some((tx.migrationId, tx.recordTime))
+        Some((Some(tx.migrationId), tx.recordTime))
       case UpdateHistoryReassignment(r) =>
         r.event match {
           case UpdateHistoryAssignment(ev) =>
-            Some((ev.migrationId, r.recordTime))
+            Some((Some(ev.migrationId), r.recordTime))
           case UpdateHistoryUnassignment(ev) =>
-            Some((ev.migrationId, r.recordTime))
+            Some((Some(ev.migrationId), r.recordTime))
         }
     }
-    updateCursor.orElse(item.verdict.map(v => (v.migrationId, v.recordTime)))
+    updateCursor.orElse(item.verdict.map(v => (Some(v.migrationId), v.recordTime)))
   }
 }

@@ -896,7 +896,7 @@ object HttpScanAppClient {
 
   case class GetDateOfMostRecentSnapshotBefore(
       before: java.time.OffsetDateTime,
-      migrationId: Long,
+      migrationId: Option[Long],
   ) extends InternalBaseCommand[
         http.GetDateOfMostRecentSnapshotBeforeResponse,
         Option[java.time.OffsetDateTime],
@@ -922,7 +922,7 @@ object HttpScanAppClient {
 
   case class GetDateOfFirstSnapshotAfter(
       after: java.time.OffsetDateTime,
-      migrationId: Long,
+      migrationId: Option[Long],
   ) extends InternalBaseCommand[
         http.GetDateOfFirstSnapshotAfterResponse,
         Option[java.time.OffsetDateTime],
@@ -948,7 +948,7 @@ object HttpScanAppClient {
 
   case class GetAcsSnapshotAtV2(
       at: java.time.OffsetDateTime,
-      migrationId: Long,
+      migrationId: Option[Long],
       recordTimeMatch: Option[definitions.AcsRequestV2.RecordTimeMatch],
       after: Option[String] = None,
       pageSize: Int = 100,
@@ -965,14 +965,14 @@ object HttpScanAppClient {
     ): EitherT[Future, Either[Throwable, HttpResponse], http.GetAcsSnapshotAtV2Response] =
       client.getAcsSnapshotAtV2(
         definitions.AcsRequestV2(
-          migrationId,
-          at,
-          recordTimeMatch,
-          after,
-          pageSize,
-          partyIds.map(_.map(_.toProtoPrimitive)),
-          templates.map(_.map(_.toString)),
-          damlValueEncoding,
+          migrationId = migrationId,
+          recordTime = at,
+          recordTimeMatch = recordTimeMatch,
+          after = after,
+          pageSize = pageSize,
+          partyIds = partyIds.map(_.map(_.toProtoPrimitive)),
+          templates = templates.map(_.map(_.toString)),
+          damlValueEncoding = damlValueEncoding,
         ),
         headers,
       )
@@ -992,7 +992,7 @@ object HttpScanAppClient {
 
   case class GetHoldingsStateAtV2(
       at: java.time.OffsetDateTime,
-      migrationId: Long,
+      migrationId: Option[Long],
       partyIds: Vector[PartyId],
       recordTimeMatch: Option[definitions.HoldingsStateRequestV2.RecordTimeMatch],
       after: Option[String] = None,
@@ -1008,13 +1008,13 @@ object HttpScanAppClient {
     ): EitherT[Future, Either[Throwable, HttpResponse], http.GetHoldingsStateAtV2Response] =
       client.getHoldingsStateAtV2(
         definitions.HoldingsStateRequestV2(
-          migrationId,
-          at,
-          recordTimeMatch,
-          after,
-          pageSize,
-          partyIds.map(_.toProtoPrimitive),
-          damlValueEncoding,
+          migrationId = migrationId,
+          recordTime = at,
+          recordTimeMatch = recordTimeMatch,
+          after = after,
+          pageSize = pageSize,
+          ownerPartyIds = partyIds.map(_.toProtoPrimitive),
+          damlValueEncoding = damlValueEncoding,
         ),
         headers,
       )
@@ -1034,7 +1034,7 @@ object HttpScanAppClient {
 
   case class GetHoldingsSummaryAt(
       at: java.time.OffsetDateTime,
-      migrationId: Long,
+      migrationId: Option[Long],
       ownerPartyIds: Vector[PartyId],
       recordTimeMatch: Option[definitions.HoldingsSummaryRequest.RecordTimeMatch],
       asOfRound: Option[Long],
@@ -1048,11 +1048,11 @@ object HttpScanAppClient {
     ): EitherT[Future, Either[Throwable, HttpResponse], http.GetHoldingsSummaryAtResponse] =
       client.getHoldingsSummaryAt(
         definitions.HoldingsSummaryRequest(
-          migrationId,
-          at,
-          recordTimeMatch,
-          ownerPartyIds.map(_.toProtoPrimitive),
-          asOfRound,
+          migrationId = migrationId,
+          recordTime = at,
+          recordTimeMatch = recordTimeMatch,
+          ownerPartyIds = ownerPartyIds.map(_.toProtoPrimitive),
+          asOfRound = asOfRound,
         ),
         headers,
       )
@@ -1072,7 +1072,7 @@ object HttpScanAppClient {
 
   case class GetHoldingsSummaryAtV1(
       at: java.time.OffsetDateTime,
-      migrationId: Long,
+      migrationId: Option[Long],
       ownerPartyIds: Vector[PartyId],
       recordTimeMatch: Option[definitions.HoldingsSummaryRequestV1.RecordTimeMatch],
   ) extends InternalBaseCommand[
@@ -1085,10 +1085,10 @@ object HttpScanAppClient {
     ): EitherT[Future, Either[Throwable, HttpResponse], http.GetHoldingsSummaryAtV1Response] =
       client.getHoldingsSummaryAtV1(
         definitions.HoldingsSummaryRequestV1(
-          migrationId,
-          at,
-          recordTimeMatch,
-          ownerPartyIds.map(_.toProtoPrimitive),
+          migrationId = migrationId,
+          recordTime = at,
+          recordTimeMatch = recordTimeMatch,
+          ownerPartyIds = ownerPartyIds.map(_.toProtoPrimitive),
         ),
         headers,
       )
@@ -1155,7 +1155,7 @@ object HttpScanAppClient {
   @deprecated(message = "Use GetUpdateHistory instead", since = "0.2.5")
   case class GetUpdateHistoryV0(
       count: Int,
-      after: Option[(Long, String)],
+      after: Option[(Option[Long], String)],
       lossless: Boolean,
   ) extends InternalBaseCommand[http.GetUpdateHistoryResponse, Seq[
         definitions.UpdateHistoryItem
@@ -1170,7 +1170,10 @@ object HttpScanAppClient {
       client.getUpdateHistory(
         definitions.UpdateHistoryRequest(
           after = after.map { case (migrationId, recordTime) =>
-            definitions.UpdateHistoryRequestAfter(migrationId, recordTime)
+            definitions.UpdateHistoryRequestAfter(
+              afterMigrationId = migrationId,
+              afterRecordTime = recordTime,
+            )
           },
           pageSize = count,
           lossless = Some(lossless),
@@ -1186,7 +1189,7 @@ object HttpScanAppClient {
 
   case class GetUpdateHistoryV2(
       count: Int,
-      after: Option[(Long, String)],
+      after: Option[(Option[Long], String)],
       damlValueEncoding: definitions.DamlValueEncoding,
   ) extends InternalBaseCommand[http.GetUpdateHistoryV2Response, Seq[
         definitions.UpdateHistoryItemV2
@@ -1202,7 +1205,10 @@ object HttpScanAppClient {
         // the request is the same as for V1
         definitions.UpdateHistoryRequestV2(
           after = after.map { case (migrationId, recordTime) =>
-            definitions.UpdateHistoryRequestAfter(migrationId, recordTime)
+            definitions.UpdateHistoryRequestAfter(
+              afterMigrationId = migrationId,
+              afterRecordTime = recordTime,
+            )
           },
           pageSize = count,
           damlValueEncoding = Some(damlValueEncoding),
@@ -1220,7 +1226,7 @@ object HttpScanAppClient {
   @deprecated(message = "Use GetUpdateHistory instead", since = "0.4.2")
   case class GetUpdateHistoryV1(
       count: Int,
-      after: Option[(Long, String)],
+      after: Option[(Option[Long], String)],
       damlValueEncoding: definitions.DamlValueEncoding,
   ) extends InternalBaseCommand[http.GetUpdateHistoryV1Response, Seq[
         definitions.UpdateHistoryItem
@@ -1235,7 +1241,10 @@ object HttpScanAppClient {
       client.getUpdateHistoryV1(
         definitions.UpdateHistoryRequestV1(
           after = after.map { case (migrationId, recordTime) =>
-            definitions.UpdateHistoryRequestAfter(migrationId, recordTime)
+            definitions.UpdateHistoryRequestAfter(
+              afterMigrationId = migrationId,
+              afterRecordTime = recordTime,
+            )
           },
           pageSize = count,
           damlValueEncoding = Some(damlValueEncoding),
@@ -1330,7 +1339,7 @@ object HttpScanAppClient {
 
   case class GetEventHistory(
       count: Int,
-      after: Option[(Long, String)],
+      after: Option[(Option[Long], String)],
       damlValueEncoding: definitions.DamlValueEncoding,
   ) extends InternalBaseCommand[
         http.GetEventHistoryResponse,
@@ -1343,7 +1352,10 @@ object HttpScanAppClient {
       client.getEventHistory(
         definitions.EventHistoryRequest(
           after = after.map { case (migrationId, recordTime) =>
-            definitions.UpdateHistoryRequestAfter(migrationId, recordTime)
+            definitions.UpdateHistoryRequestAfter(
+              afterMigrationId = migrationId,
+              afterRecordTime = recordTime,
+            )
           },
           pageSize = count,
           damlValueEncoding = Some(damlValueEncoding),

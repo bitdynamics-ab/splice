@@ -305,7 +305,7 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
   ): Seq[CantonTimestamp] =
     Seq.unfold(CantonTimestamp.MinValue) { after =>
       scan
-        .getDateOfFirstSnapshotAfter(after, migrationId(scan))
+        .getDateOfFirstSnapshotAfter(after, Some(migrationId(scan)))
         .map(time => CantonTimestamp.assertFromInstant(time.toInstant))
         .filter(_ <= upTo)
         .map(time => (time, time))
@@ -320,7 +320,7 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
           val page = scan
             .getAcsSnapshotAtV2(
               time,
-              migrationId(scan),
+              Some(migrationId(scan)),
               after = after,
               pageSize = 1000,
               damlValueEncoding = Some(ScanStorageConfig.Encoding.ProtobufJson.damlValueEncoding),

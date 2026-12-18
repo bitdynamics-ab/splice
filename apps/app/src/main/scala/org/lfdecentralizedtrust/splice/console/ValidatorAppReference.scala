@@ -279,7 +279,7 @@ abstract class ValidatorAppReference(
 
     def getHoldingsSummaryAt(
         at: CantonTimestamp,
-        migrationId: Long,
+        migrationId: Option[Long],
         ownerPartyIds: Vector[PartyId],
         recordTimeMatch: Option[definitions.HoldingsSummaryRequest.RecordTimeMatch] = None,
         asOfRound: Option[Long] = None,
@@ -299,7 +299,7 @@ abstract class ValidatorAppReference(
 
     def getHoldingsSummaryAtV1(
         at: CantonTimestamp,
-        migrationId: Long,
+        migrationId: Option[Long],
         ownerPartyIds: Vector[PartyId],
         recordTimeMatch: Option[definitions.HoldingsSummaryRequestV1.RecordTimeMatch] = None,
     ): Option[definitions.HoldingsSummaryResponseV1] = {

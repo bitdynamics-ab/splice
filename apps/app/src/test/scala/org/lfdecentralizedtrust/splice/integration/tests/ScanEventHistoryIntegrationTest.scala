@@ -383,7 +383,7 @@ class ScanEventHistoryIntegrationTest
   }
 
   // Fetch events and assert every tx update has a matching verdict
-  private def getEventHistoryAndCheckTxVerdicts(after: Option[(Long, String)])(implicit
+  private def getEventHistoryAndCheckTxVerdicts(after: Option[(Option[Long], String)])(implicit
       env: SpliceTestConsoleEnvironment
   ) = {
     val eventHistory = sv1ScanBackend.getEventHistory(

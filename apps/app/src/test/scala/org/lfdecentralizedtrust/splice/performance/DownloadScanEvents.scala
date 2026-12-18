@@ -56,7 +56,7 @@ class DownloadScanEvents(
             logger.info(s"Querying at $at")
             val command = GetEventHistory(
               count = 1000,
-              after = Some((migrationId.toLong, at.toString)),
+              after = Some((Some(migrationId.toLong), at.toString)),
               DamlValueEncoding.LedgerApiJson,
             )
             command

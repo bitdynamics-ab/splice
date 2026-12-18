@@ -257,7 +257,7 @@ class ScanFrontendTimeBasedIntegrationTest
       eventually() {
         val snapshot = sv1ScanBackend.getDateOfMostRecentSnapshotBefore(
           getLedgerTime,
-          migrationId,
+          Some(migrationId),
         )
         snapshot should not be None
         snapshot.value.toInstant shouldBe >(startTime.toInstant)

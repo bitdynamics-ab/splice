@@ -305,7 +305,7 @@ trait UpdateHistoryTestUtil extends TestCommon {
         updatesFromHistory.size,
         Some(
           (
-            0L,
+            Some(0L),
             // The after0 argument to getUpdates() is exclusive, so we need to subtract a small value
             // to include the first element
             updatesFromHistory.head.update.recordTime.addMicros(-1L).toString,

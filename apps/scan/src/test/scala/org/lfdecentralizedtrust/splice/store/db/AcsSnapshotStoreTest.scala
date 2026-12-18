@@ -61,10 +61,13 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
           updateHistory <- mkUpdateHistory()
           store = mkStore(updateHistory)
           resultBefore <- store.lookupSnapshotAtOrBefore(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             CantonTimestamp.MaxValue,
           )
-          resultAfter <- store.lookupSnapshotAfter(DefaultMigrationId, CantonTimestamp.MinValue)
+          resultAfter <- store.lookupSnapshotAfter(
+            Some(DefaultMigrationId),
+            CantonTimestamp.MinValue,
+          )
         } yield {
           resultBefore should be(None)
           resultAfter should be(None)
@@ -81,7 +84,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
             timestamp1.minusSeconds(1L),
           )
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
-          result <- store.lookupSnapshotAtOrBefore(migrationId = 1L, CantonTimestamp.MaxValue)
+          result <- store.lookupSnapshotAtOrBefore(migrationId = Some(1L), CantonTimestamp.MaxValue)
         } yield result should be(None)
       }
 
@@ -98,7 +101,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
           )
           _ <- originalStore.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
           result <- activeStore.lookupSnapshotAtOrBefore(
-            migrationId = activeStore.currentMigrationId,
+            migrationId = Some(activeStore.currentMigrationId),
             CantonTimestamp.MaxValue,
           )
         } yield result should be(None)
@@ -118,10 +121,13 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
               _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp)
             } yield ()
           }
-          resultBefore4 <- store.lookupSnapshotAtOrBefore(DefaultMigrationId, timestamp4)
-          firstResult <- store.lookupSnapshotAfter(DefaultMigrationId, CantonTimestamp.MinValue)
+          resultBefore4 <- store.lookupSnapshotAtOrBefore(Some(DefaultMigrationId), timestamp4)
+          firstResult <- store.lookupSnapshotAfter(
+            Some(DefaultMigrationId),
+            CantonTimestamp.MinValue,
+          )
           secondResult <- store.lookupSnapshotAfter(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             firstResult.value.snapshotRecordTime,
           )
         } yield {
@@ -131,6 +137,144 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
         }
       }
 
+    }
+
+    "snapshot queries without a migration ID" should {
+
+      "select snapshots across migrations and return holdings from the selected snapshot" in {
+        val nextMigrationId = DefaultMigrationId + 1L
+        val owner = providerParty(1)
+        val firstCoin = amulet(owner, 10, 1L, 1.0)
+        val secondCoin = amulet(owner, 20, 1L, 1.0)
+        val limit = PageLimit.tryCreate(10)
+        val owners = NonEmptyVector.of(owner)
+        for {
+          firstHistory <- mkUpdateHistory()
+          firstStore = mkStore(firstHistory)
+          _ <- ingestCreate(
+            firstHistory,
+            firstCoin,
+            timestamp1.minusSeconds(1L),
+            Seq(owner, dsoParty),
+          )
+          _ <- firstStore.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
+          secondHistory <- mkUpdateHistory(migrationId = nextMigrationId)
+          store = mkStore(secondHistory, migrationId = nextMigrationId)
+          _ <- ingestCreate(
+            secondHistory,
+            secondCoin,
+            timestamp3.minusSeconds(1L),
+            Seq(owner, dsoParty),
+          )
+          _ <- store.insertNewSnapshot(nextTable, nextMigrationId, timestamp3)
+          beforeFirst <- store.lookupSnapshotAtOrBefore(None, timestamp1.minusSeconds(1L))
+          beforeGap <- store.lookupSnapshotAtOrBefore(None, timestamp2)
+          afterGap <- store.lookupSnapshotAfter(None, timestamp2)
+          latest <- store.lookupSnapshotAtOrBefore(None, timestamp3)
+          earliest <- store.lookupSnapshotAfter(None, CantonTimestamp.MinValue)
+          afterLast <- store.lookupSnapshotAfter(None, timestamp3)
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(
+              (DefaultMigrationId, timestamp1, firstCoin.contractId.contractId, BigDecimal(10)),
+              (nextMigrationId, timestamp3, secondCoin.contractId.contractId, BigDecimal(20)),
+            )
+          ) { case (id, time, contractId, unlockedCoin) =>
+            for {
+              acs <- store.queryAcsSnapshot(None, time, None, limit, Seq.empty, Seq.empty)
+              holdings <- store.getHoldingsState(None, time, None, limit, owners)
+              summary <- store.getHoldingsSummary(None, time, owners, asOfRound = 1L)
+            } yield {
+              acs.migrationId shouldBe id
+              acs.snapshotRecordTime shouldBe time
+              acs.createdEventsInPage.map(_.event.getContractId) shouldBe Seq(contractId)
+              holdings.migrationId shouldBe id
+              holdings.snapshotRecordTime shouldBe time
+              holdings.createdEventsInPage.map(_.event.getContractId) shouldBe Seq(contractId)
+              summary.migrationId shouldBe id
+              summary.recordTime shouldBe time
+              summary.summaries.view.mapValues(_.totalUnlockedCoin).toMap shouldBe Map(
+                owner -> unlockedCoin
+              )
+            }
+          }
+        } yield {
+          beforeFirst shouldBe None
+          beforeGap.map(s => (s.migrationId, s.snapshotRecordTime)) shouldBe Some(
+            (DefaultMigrationId, timestamp1)
+          )
+          afterGap.map(s => (s.migrationId, s.snapshotRecordTime)) shouldBe Some(
+            (nextMigrationId, timestamp3)
+          )
+          latest shouldBe afterGap
+          earliest shouldBe beforeGap
+          afterLast shouldBe None
+        }
+      }
+
+      "reject a timestamp shared by two migrations unless a migration ID is specified" in {
+        val nextMigrationId = DefaultMigrationId + 1L
+        val owner = providerParty(1)
+        val firstCoin = amulet(owner, 10, 1L, 1.0)
+        val secondCoin = amulet(owner, 20, 1L, 1.0)
+        val limit = PageLimit.tryCreate(10)
+        val owners = NonEmptyVector.of(owner)
+        for {
+          firstHistory <- mkUpdateHistory()
+          _ <- ingestCreate(
+            firstHistory,
+            firstCoin,
+            timestamp1.minusSeconds(1L),
+            Seq(owner, dsoParty),
+          )
+          _ <- UpdateHistoryTestBase.moveToLegacyTables(
+            storage.underlying,
+            firstHistory.historyId,
+            timestamp1,
+          )
+          _ <- UpdateHistoryTestBase.forgetLastLegacyRecordTime(
+            storage.underlying,
+            firstHistory.historyId,
+          )
+          legacyHistory <- mkUpdateHistory()
+          firstStore = mkStore(legacyHistory)
+          // Use a legacy snapshot because the newer per-snapshot table names omit migration ID.
+          _ <- firstStore.insertNewSnapshot(
+            IncrementalAcsSnapshotTable.Next,
+            DefaultMigrationId,
+            timestamp1,
+          )
+          secondHistory <- mkUpdateHistory(migrationId = nextMigrationId)
+          store = mkStore(secondHistory, migrationId = nextMigrationId)
+          _ <- ingestCreate(
+            secondHistory,
+            secondCoin,
+            timestamp1.minusSeconds(1L),
+            Seq(owner, dsoParty),
+          )
+          _ <- store.insertNewSnapshot(nextTable, nextMigrationId, timestamp1)
+          beforeError <- store.lookupSnapshotAtOrBefore(None, timestamp1).failed
+          afterError <- store.lookupSnapshotAfter(None, timestamp1.minusSeconds(1L)).failed
+          acsError <- store
+            .queryAcsSnapshot(None, timestamp1, None, limit, Seq.empty, Seq.empty)
+            .failed
+          stateError <- store.getHoldingsState(None, timestamp1, None, limit, owners).failed
+          summaryError <- store.getHoldingsSummary(None, timestamp1, owners, asOfRound = 1L).failed
+          first <- queryAll(store, timestamp1, DefaultMigrationId)
+          second <- queryAll(store, timestamp1, nextMigrationId)
+        } yield {
+          Seq(beforeError, afterError, acsError, stateError, summaryError).foreach { error =>
+            inside(error) { case status: StatusRuntimeException =>
+              status.getStatus.getCode shouldBe io.grpc.Status.Code.INVALID_ARGUMENT
+            }
+          }
+          first.createdEventsInPage.map(_.event.getContractId) shouldBe Seq(
+            firstCoin.contractId.contractId
+          )
+          second.createdEventsInPage.map(_.event.getContractId) shouldBe Seq(
+            secondCoin.contractId.contractId
+          )
+        }
+      }
     }
 
     "snapshotting" should {
@@ -216,7 +360,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
             omr2,
             timestamp2,
           )
-          _ <- store.lookupSnapshotAtOrBefore(DefaultMigrationId, timestamp2)
+          _ <- store.lookupSnapshotAtOrBefore(Some(DefaultMigrationId), timestamp2)
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp2)
           result <- queryAll(store, timestamp2)
         } yield result.createdEventsInPage.map(_.event.getContractId) should be(
@@ -293,7 +437,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
           )
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
           resultParty1 <- store.queryAcsSnapshot(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             PageLimit.tryCreate(10),
@@ -301,7 +445,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
             Seq.empty,
           )
           resultParty2 <- store.queryAcsSnapshot(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             PageLimit.tryCreate(10),
@@ -309,7 +453,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
             Seq.empty,
           )
           resultBothParties <- store.queryAcsSnapshot(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             PageLimit.tryCreate(10),
@@ -350,7 +494,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
           )
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
           resultTemplate1 <- store.queryAcsSnapshot(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             PageLimit.tryCreate(10),
@@ -358,7 +502,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
             Seq(PackageQualifiedName.getFromResources(t1.identifier)),
           )
           resultTemplate2 <- store.queryAcsSnapshot(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             PageLimit.tryCreate(10),
@@ -403,7 +547,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
           )
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
           result <- store.queryAcsSnapshot(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             PageLimit.tryCreate(10),
@@ -426,7 +570,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
       ): Future[Vector[String]] = {
         store
           .queryAcsSnapshot(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             after,
             PageLimit.tryCreate(1),
@@ -604,14 +748,14 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
           }
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
           resultDso <- store.getHoldingsState(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             PageLimit.tryCreate(10),
             NonEmptyVector.of(dsoParty),
           )
           resultWanteds <- store.getHoldingsState(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             PageLimit.tryCreate(10),
@@ -640,14 +784,14 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
           )
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
           resultOwner <- store.getHoldingsState(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             PageLimit.tryCreate(10),
             NonEmptyVector.of(owner),
           )
           resultHolder <- store.getHoldingsState(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             PageLimit.tryCreate(10),
@@ -683,7 +827,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
           )
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
           _ <- store.getHoldingsState(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             None,
             HardLimit.tryCreate(1),
@@ -730,25 +874,25 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
           }
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
           summaryAtRound0 <- store.getHoldingsSummary(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             NonEmptyVector.of(wantedParty1, wantedParty2),
             asOfRound = 0L,
           )
           summaryAtRound3 <- store.getHoldingsSummary(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             NonEmptyVector.of(wantedParty1, wantedParty2),
             asOfRound = 3L,
           )
           summaryAtRound10 <- store.getHoldingsSummary(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             NonEmptyVector.of(wantedParty1, wantedParty2),
             asOfRound = 10L,
           )
           summaryAtRound100 <- store.getHoldingsSummary(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             NonEmptyVector.of(wantedParty1, wantedParty2),
             asOfRound = 100L,
@@ -866,7 +1010,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
           )
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
           summary <- store.getHoldingsSummary(
-            DefaultMigrationId,
+            Some(DefaultMigrationId),
             timestamp1,
             NonEmptyVector.of(partyWithNoHoldings),
             asOfRound = 3L,
@@ -925,7 +1069,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
             Seq(PartyId.tryFromProtoPrimitive(illegalDsoLocked.payload.amulet.dso)),
           )
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, snapshotTimestamp)
-          snapshotOpt <- store.lookupSnapshotAtOrBefore(domainMigrationId, snapshotTimestamp)
+          snapshotOpt <- store.lookupSnapshotAtOrBefore(Some(domainMigrationId), snapshotTimestamp)
         } yield {
           val snapshot = snapshotOpt.valueOrFail("Snapshot not found")
           snapshot.unlockedAmuletBalance should be(
@@ -997,7 +1141,10 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
                   1L
                 )
                 _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, snapshotTimestamp)
-                snapshotOpt <- store.lookupSnapshotAtOrBefore(domainMigrationId, snapshotTimestamp)
+                snapshotOpt <- store.lookupSnapshotAtOrBefore(
+                  Some(domainMigrationId),
+                  snapshotTimestamp,
+                )
               } yield {
                 val snapshot = snapshotOpt.valueOrFail("Snapshot not found")
                 snapshot.unlockedAmuletBalance should be(
@@ -1017,7 +1164,10 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
             Seq(providerParty(123), dsoParty),
           )
           _ <- store.insertNewSnapshot(nextTable, DefaultMigrationId, CantonTimestamp.now())
-          snapshotOpt <- store.lookupSnapshotAtOrBefore(domainMigrationId, CantonTimestamp.now())
+          snapshotOpt <- store.lookupSnapshotAtOrBefore(
+            Some(domainMigrationId),
+            CantonTimestamp.now(),
+          )
         } yield {
           val snapshot = snapshotOpt.valueOrFail("Snapshot not found")
           snapshot.unlockedAmuletBalance should be(
@@ -1159,7 +1309,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
 
           _ <- clueF(s"Snapshot A: should return correct result at T9")(for {
             result <- storeM1.queryAcsSnapshot(
-              1L,
+              Some(1L),
               timestamp1.plusSeconds(9L),
               None,
               PageLimit.tryCreate(10),
@@ -1204,7 +1354,7 @@ trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
 
           _ <- clueF(s"Snapshot B: should return correct result at T20")(for {
             result <- storeM1.queryAcsSnapshot(
-              1L,
+              Some(1L),
               timestamp1.plusSeconds(20L),
               None,
               PageLimit.tryCreate(10),
@@ -1283,7 +1433,7 @@ trait AcsSnapshotStoreTestHelpers
       snapshotRecordTime: CantonTimestamp,
   ) = for {
     snapshot <- store.lookupSnapshotAtOrBefore(
-      migrationId,
+      Some(migrationId),
       snapshotRecordTime,
     )
     _ <- snapshot match {
@@ -1448,7 +1598,7 @@ trait AcsSnapshotStoreTestHelpers
       migrationId: Long = DefaultMigrationId,
   ): Future[AcsSnapshotStore.QueryAcsSnapshotResult] = {
     store.queryAcsSnapshot(
-      migrationId,
+      Some(migrationId),
       timestamp,
       None,
       PageLimit.tryCreate(1000),
@@ -1530,7 +1680,7 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
       _ <- computeSnapshots(store)
       uncut <- readSnapshots(store)
       snapshots <- MonadUtil.sequentialTraverse(snapshotTimes)(t =>
-        store.lookupSnapshotAtOrBefore(DefaultMigrationId, t)
+        store.lookupSnapshotAtOrBefore(Some(DefaultMigrationId), t)
       )
       _ <- MonadUtil.sequentialTraverse(snapshots.flatten)(store.deleteSnapshot)
 
@@ -1567,7 +1717,7 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
 
     def continueSnapshots(store: AcsSnapshotStore) =
       for {
-        first <- store.lookupSnapshotAtOrBefore(DefaultMigrationId, timestamp1)
+        first <- store.lookupSnapshotAtOrBefore(Some(DefaultMigrationId), timestamp1)
         leftover <- store.getIncrementalSnapshot(nextTable)
         _ <- leftover.fold(Future.unit)(store.deleteIncrementalSnapshot(nextTable, _))
         _ <- store.initializeIncrementalSnapshot(nextTable, first.value, timestamp2)
@@ -1619,7 +1769,7 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
       _ <- continueSnapshots(store)
       uncut <- readSnapshots(store)
       continued <- MonadUtil.sequentialTraverse(Seq(timestamp2, timestamp3))(t =>
-        store.lookupSnapshotAtOrBefore(DefaultMigrationId, t)
+        store.lookupSnapshotAtOrBefore(Some(DefaultMigrationId), t)
       )
       _ <- MonadUtil.sequentialTraverse(continued.flatten)(store.deleteSnapshot)
 
@@ -1685,7 +1835,7 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
       _ <- peer.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
       _ <- indexSnapshot(peer, DefaultMigrationId, timestamp1)
       lines <- bulkLines(peer, timestamp1)
-      peerSnapshot <- peer.lookupSnapshotAtOrBefore(DefaultMigrationId, timestamp1)
+      peerSnapshot <- peer.lookupSnapshotAtOrBefore(Some(DefaultMigrationId), timestamp1)
 
       joinerHistory <- mkUpdateHistory(participantId = "joiner")
       joiner = mkStore(joinerHistory)
@@ -1712,7 +1862,7 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
       _ <- joiner.saveIncrementalSnapshot(nextTable, seeded, timestamp2)
       _ <- indexSnapshot(joiner, DefaultMigrationId, timestamp1)
       joinerLines <- bulkLines(joiner, timestamp1)
-      joinerSnapshot <- joiner.lookupSnapshotAtOrBefore(DefaultMigrationId, timestamp1)
+      joinerSnapshot <- joiner.lookupSnapshotAtOrBefore(Some(DefaultMigrationId), timestamp1)
 
       _ <- rollForward(peerHistory)
       _ <- peer.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp2)
@@ -1834,7 +1984,7 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
           timestamp1,
         )
         snapshot1 <- store.lookupSnapshotAtOrBefore(
-          DefaultMigrationId,
+          Some(DefaultMigrationId),
           CantonTimestamp.MaxValue,
         )
       } yield snapshot1)
@@ -1876,7 +2026,7 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
       } yield ())
 
       snapshotContent <- store.queryAcsSnapshot(
-        DefaultMigrationId,
+        Some(DefaultMigrationId),
         timestamp2,
         None,
         PageLimit.tryCreate(10),
@@ -1917,7 +2067,7 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
         shouldIndexSnapshot = false,
       )
       snapshotOpt <- store.lookupSnapshotAtOrBefore(
-        migrationId = DefaultMigrationId,
+        migrationId = Some(DefaultMigrationId),
         CantonTimestamp.MaxValue,
       )
       snapshot = snapshotOpt.valueOrFail("snapshot should've just been created")
@@ -1977,15 +2127,15 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
         timestamp2,
         shouldIndexSnapshot = false,
       )
-      latest <- store.lookupSnapshotAtOrBefore(DefaultMigrationId, CantonTimestamp.MaxValue)
+      latest <- store.lookupSnapshotAtOrBefore(Some(DefaultMigrationId), CantonTimestamp.MaxValue)
       latestIndexed <- store.lookupSnapshotAtOrBefore(
-        DefaultMigrationId,
+        Some(DefaultMigrationId),
         CantonTimestamp.MaxValue,
         onlyIndexed = true,
       )
       _ <- indexSnapshot(store, DefaultMigrationId, timestamp2)
       latestIndexedAfterIndexing <- store.lookupSnapshotAtOrBefore(
-        DefaultMigrationId,
+        Some(DefaultMigrationId),
         CantonTimestamp.MaxValue,
         onlyIndexed = true,
       )
@@ -2014,7 +2164,7 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
       )
       beforeIndex <- store
         .queryAcsSnapshot(
-          DefaultMigrationId,
+          Some(DefaultMigrationId),
           timestamp1,
           None,
           PageLimit.tryCreate(10),
@@ -2024,7 +2174,7 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
         .failed
       _ <- indexSnapshot(store, DefaultMigrationId, timestamp1)
       afterIndex <- store.queryAcsSnapshot(
-        DefaultMigrationId,
+        Some(DefaultMigrationId),
         timestamp1,
         None,
         PageLimit.tryCreate(10),

@@ -95,7 +95,7 @@ class UpdateHistorySanityCheckPlugin(
   @tailrec
   private def paginateHistory(
       scan: ScanAppBackendReference,
-      after: Option[(Long, String)],
+      after: Option[(Option[Long], String)],
       acc: Chain[UpdateHistoryItemV2],
   ): Chain[UpdateHistoryItemV2] = {
     val result = scan.getUpdateHistory(10, after, encoding = LedgerApiJson)
@@ -105,7 +105,7 @@ class UpdateHistorySanityCheckPlugin(
       case Some(members.UpdateHistoryTransactionV2(last)) =>
         paginateHistory(
           scan,
-          Some((last.migrationId, last.recordTime)),
+          Some((Some(last.migrationId), last.recordTime)),
           newAcc,
         )
       case Some(members.UpdateHistoryReassignment(last)) =>
@@ -113,13 +113,13 @@ class UpdateHistorySanityCheckPlugin(
           case reassignmentMembers.UpdateHistoryAssignment(event) =>
             paginateHistory(
               scan,
-              Some((event.migrationId, last.recordTime)),
+              Some((Some(event.migrationId), last.recordTime)),
               newAcc,
             )
           case reassignmentMembers.UpdateHistoryUnassignment(event) =>
             paginateHistory(
               scan,
-              Some((event.migrationId, last.recordTime)),
+              Some((Some(event.migrationId), last.recordTime)),
               newAcc,
             )
         }
@@ -223,12 +223,12 @@ class UpdateHistorySanityCheckPlugin(
   ): List[AcsResponseV2] = {
     val acsSnapshotPeriodHours = scanStorageConfigV1.dbAcsSnapshotPeriodHours
     val migrationId = scan.getMigrationId()
-    scan.getDateOfMostRecentSnapshotBefore(before, migrationId) match {
+    scan.getDateOfMostRecentSnapshotBefore(before, Some(migrationId)) match {
       case Some(snapshotDate) =>
         val snapshot = scan
           .getAcsSnapshotAtV2(
             CantonTimestamp.assertFromInstant(snapshotDate.toInstant),
-            migrationId,
+            Some(migrationId),
             pageSize = 1000,
           )
           .getOrElse(throw new IllegalStateException("Snapshot must exist by this point"))

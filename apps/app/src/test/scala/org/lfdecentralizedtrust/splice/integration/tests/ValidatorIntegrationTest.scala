@@ -147,21 +147,21 @@ class ValidatorIntegrationTest extends IntegrationTestWithIsolatedEnvironment wi
     val now = env.environment.clock.now
     aliceValidatorBackend.scanProxy.getHoldingsSummaryAt(
       now,
-      0L,
+      Some(0L),
       Vector(aliceValidatorParty),
     ) shouldBe sv1ScanBackend.getHoldingsSummaryAt(
       now,
-      0L,
+      Some(0L),
       Vector(aliceValidatorParty),
     )
 
     aliceValidatorBackend.scanProxy.getHoldingsSummaryAtV1(
       now,
-      0L,
+      Some(0L),
       Vector(aliceValidatorParty),
     ) shouldBe sv1ScanBackend.getHoldingsSummaryAtV1(
       now,
-      0L,
+      Some(0L),
       Vector(aliceValidatorParty),
     )
 

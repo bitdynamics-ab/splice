@@ -68,52 +68,57 @@ class AcsSnapshotStore(
 
   private def historyId = updateHistory.historyId
 
+  private def selectSnapshots =
+    sql"""select snapshot_record_time, migration_id, history_id, first_row_id, last_row_id,
+           unlocked_amulet_balance, locked_amulet_balance, creates_table_name, stakeholders_table_name,
+           indexes_created from acs_snapshot where history_id = $historyId"""
+
+  private def snapshotMigrationFilter(migrationId: Option[Long]) =
+    migrationId.fold(sql"")(id => sql" and migration_id = $id")
+
+  private def uniqueBestSnapshot(snapshots: Vector[AcsSnapshotInfo]): Option[AcsSnapshotInfo] =
+    snapshots match {
+      case Vector(first, second) if first.snapshotRecordTime == second.snapshotRecordTime =>
+        val migrationIds = Seq(first.migrationId, second.migrationId).sorted.mkString(", ")
+        throw io.grpc.Status.INVALID_ARGUMENT
+          .withDescription(
+            s"Multiple ACS snapshots at ${first.snapshotRecordTime} in migrations $migrationIds; specify migration_id"
+          )
+          .asRuntimeException()
+      case _ => snapshots.headOption
+    }
+
   def lookupSnapshotAtOrBefore(
-      migrationId: Long,
+      migrationId: Option[Long],
       before: CantonTimestamp,
       onlyIndexed: Boolean = false,
   )(implicit tc: TraceContext): Future[Option[AcsSnapshotInfo]] = {
+    val query = selectSnapshots ++ snapshotMigrationFilter(migrationId) ++ sql"""
+      and snapshot_record_time <= $before
+      and (indexes_created or not $onlyIndexed)
+      order by snapshot_record_time desc limit 2"""
     storage
-      .querySingle(
-        sql"""select snapshot_record_time, migration_id, history_id, first_row_id, last_row_id, unlocked_amulet_balance, locked_amulet_balance, creates_table_name, stakeholders_table_name, indexes_created
-            from acs_snapshot
-            where snapshot_record_time <= $before
-              and migration_id = $migrationId
-              and history_id = $historyId
-              and (indexes_created or not $onlyIndexed)
-            order by snapshot_record_time desc
-            limit 1""".as[AcsSnapshotInfo].headOption,
-        "lookupSnapshotBefore",
-      )
-      .value
+      .query(query.toActionBuilder.as[AcsSnapshotInfo], "lookupSnapshotBefore")
+      .map(uniqueBestSnapshot)
   }
 
   def lookupSnapshotAfter(
-      migrationId: Long,
+      migrationId: Option[Long],
       after: CantonTimestamp,
   )(implicit tc: TraceContext): Future[Option[AcsSnapshotInfo]] = {
-
-    val select =
-      sql"select snapshot_record_time, migration_id, history_id, first_row_id, last_row_id, unlocked_amulet_balance, locked_amulet_balance, creates_table_name, stakeholders_table_name, indexes_created "
-    val orderLimit = sql" order by snapshot_record_time asc limit 1 "
-    val sameMig = select ++ sql""" from acs_snapshot
-            where snapshot_record_time > $after
-              and migration_id = $migrationId
-              and history_id = $historyId """ ++ orderLimit
-    val largerMig = select ++ sql""" from acs_snapshot
-            where migration_id > $migrationId
-              and history_id = $historyId """ ++ orderLimit
-
-    val query =
-      sql"select * from ((" ++ sameMig ++ sql") union all (" ++ largerMig ++ sql")) all_queries order by snapshot_record_time asc limit 1"
-
+    val query = migrationId match {
+      case Some(id) =>
+        val orderLimit = sql" order by snapshot_record_time asc limit 1 "
+        val sameMig =
+          selectSnapshots ++ sql" and snapshot_record_time > $after and migration_id = $id" ++ orderLimit
+        val largerMig = selectSnapshots ++ sql" and migration_id > $id" ++ orderLimit
+        sql"select * from ((" ++ sameMig ++ sql") union all (" ++ largerMig ++ sql")) all_queries order by snapshot_record_time asc limit 1"
+      case None =>
+        selectSnapshots ++ sql" and snapshot_record_time > $after order by snapshot_record_time asc limit 2"
+    }
     storage
-      .querySingle(
-        query.toActionBuilder.as[AcsSnapshotInfo].headOption,
-        "lookupSnapshotAfter",
-      )
-      .value
-
+      .query(query.toActionBuilder.as[AcsSnapshotInfo], "lookupSnapshotAfter")
+      .map(uniqueBestSnapshot)
   }
 
   def lookupOldestUnindexedSnapshot()(implicit
@@ -197,7 +202,7 @@ class AcsSnapshotStore(
           incrementalSnapshot.copy(recordTime = incrementalSnapshot.targetRecordTime),
           until,
         )
-        snapshot <- lookupSnapshotAtOrBefore(migrationId, until)
+        snapshot <- lookupSnapshotAtOrBefore(Some(migrationId), until)
         _ <- snapshot match {
           case Some(snapshot: AcsSnapshot) if shouldIndexSnapshot =>
             indexSnapshotStakeholdersTable(snapshot)
@@ -254,7 +259,7 @@ class AcsSnapshotStore(
   }
 
   def queryAcsSnapshot(
-      migrationId: Long,
+      migrationId: Option[Long],
       snapshot: CantonTimestamp,
       after: Option[QueryAcsSnapshotPaginationToken],
       limit: Limit,
@@ -265,23 +270,18 @@ class AcsSnapshotStore(
     def notFound = FutureUnlessShutdown.failed(
       io.grpc.Status.NOT_FOUND
         .withDescription(
-          s"Failed to find ACS snapshot for migration id $migrationId at $snapshot"
+          s"Failed to find ACS snapshot at $snapshot${migrationId
+              .fold("")(id => s" for migration id $id")}"
         )
         .asRuntimeException()
     )
 
+    val query = selectSnapshots ++ snapshotMigrationFilter(migrationId) ++
+      sql" and snapshot_record_time = $snapshot limit 2"
     for {
       snapshot <- storage
-        .querySingle(
-          sql"""select snapshot_record_time, migration_id, history_id, first_row_id, last_row_id, unlocked_amulet_balance, locked_amulet_balance, creates_table_name, stakeholders_table_name, indexes_created
-            from acs_snapshot
-            where snapshot_record_time = $snapshot
-              and migration_id = $migrationId
-              and history_id = $historyId
-            limit 1""".as[AcsSnapshotInfo].headOption,
-          "queryAcsSnapshot.getSnapshot",
-        )
-        .value
+        .query(query.toActionBuilder.as[AcsSnapshotInfo], "queryAcsSnapshot.getSnapshot")
+        .map(uniqueBestSnapshot)
         .flatMap {
           case None => notFound
           case Some(snapshot) if !snapshot.indexesCreated => notFound
@@ -298,7 +298,7 @@ class AcsSnapshotStore(
         applyLimitOrFail("queryAcsSnapshot", limit, events.map(_._2))
       val afterToken = if (eventsInPage.size == limit.limit) events.lastOption.map(_._1) else None
       QueryAcsSnapshotResult(
-        migrationId = migrationId,
+        migrationId = snapshot.migrationId,
         snapshotRecordTime = snapshot.snapshotRecordTime,
         createdEventsInPage = eventsInPage,
         afterToken = afterToken,
@@ -551,7 +551,7 @@ class AcsSnapshotStore(
     }
 
   def getHoldingsState(
-      migrationId: Long,
+      migrationId: Option[Long],
       snapshot: CantonTimestamp,
       after: Option[QueryAcsSnapshotPaginationToken],
       limit: Limit,
@@ -589,7 +589,7 @@ class AcsSnapshotStore(
   }
 
   def getHoldingsSummary(
-      migrationId: Long,
+      migrationId: Option[Long],
       recordTime: CantonTimestamp,
       partyIds: NonEmptyVector[PartyId],
       asOfRound: Long,
@@ -607,7 +607,8 @@ class AcsSnapshotStore(
         val contracts = result.createdEventsInPage
           .map(event => AcsSnapshotStore.decodeHoldingContract(event.event))
         contracts.foldLeft(
-          AcsSnapshotStore.HoldingsSummaryResult(migrationId, recordTime, asOfRound, Map.empty)
+          AcsSnapshotStore
+            .HoldingsSummaryResult(result.migrationId, recordTime, asOfRound, Map.empty)
         ) {
           case (acc, Right(amulet)) => acc.addAmulet(amulet.payload)
           case (acc, Left(lockedAmulet)) => acc.addLockedAmulet(lockedAmulet.payload)

@@ -54,7 +54,7 @@ class DownloadScanAcsSnapshot(
             logger.info(s"Querying at $after")
             val command = GetAcsSnapshotAtV2(
               snapshotTime.atOffset(ZoneOffset.UTC),
-              migrationId = migrationId.toLong,
+              migrationId = Some(migrationId.toLong),
               Some(RecordTimeMatch.AtOrBefore),
               after = after,
               pageSize = 1000,

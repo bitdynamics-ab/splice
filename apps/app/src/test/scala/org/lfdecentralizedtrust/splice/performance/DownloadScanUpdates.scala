@@ -57,7 +57,7 @@ class DownloadScanUpdates(
             logger.info(s"Querying at $at")
             val command = GetUpdateHistoryV2(
               count = 1000,
-              after = Some((migrationId.toLong, at.toString)),
+              after = Some((Some(migrationId.toLong), at.toString)),
               DamlValueEncoding.LedgerApiJson,
             )
             command

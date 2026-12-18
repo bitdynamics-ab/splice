@@ -572,7 +572,7 @@ paths:
       x-jvm-package: scan
       operationId: "getDateOfMostRecentSnapshotBefore"
       description: |
-        Returns the timestamp of the most recent snapshot before the given date, for the given migration_id.
+        Returns the timestamp of the most recent snapshot at or before the given date.
         This corresponds to the record time of the last transaction in the snapshot.
       parameters:
         - name: "before"
@@ -582,15 +582,16 @@ paths:
             type: string
             format: date-time
             description: |
-              The endpoint will return the record time of the most recent snapshot before this parameter.
+              The endpoint will return the record time of the most recent snapshot at or before this parameter.
         - name: "migration_id"
           in: "query"
-          required: true
+          required: false
           schema:
             type: integer
             format: int64
             description: |
-              The endpoint will return the record time of the most recent snapshot for this migration id.
+              Search only this migration.
+              If omitted, Scan searches all migrations and returns HTTP 400 if the selected timestamp occurs in multiple migrations.
       responses:
         "200":
           description: ok
@@ -611,7 +612,7 @@ paths:
       x-jvm-package: scan
       operationId: "getDateOfFirstSnapshotAfter"
       description: |
-        Returns the timestamp of the first snapshot after the given date, for the given migration_id or larger.
+        Returns the timestamp of the first snapshot after the given date.
       parameters:
         - name: "after"
           in: "query"
@@ -623,12 +624,13 @@ paths:
               The endpoint will return the record time of the first snapshot after this parameter.
         - name: "migration_id"
           in: "query"
-          required: true
+          required: false
           schema:
             type: integer
             format: int64
             description: |
-              The endpoint will return the record time of the first snapshot for this migration id or larger.
+              Search this migration after the given date and all later migrations.
+              If omitted, Scan searches all migrations and returns HTTP 400 if the selected timestamp occurs in multiple migrations.
       responses:
         "200":
           description: ok
@@ -650,7 +652,7 @@ paths:
       x-jvm-package: scan
       operationId: "getAcsSnapshotAtV2"
       description: |
-        Returns the ACS in creation date ascending order, paged, for a given migration id and record time.
+        Returns the ACS in creation date ascending order, paged, for a given record time and optional migration ID.
         Unlike /v0/state/acs, every contract is identified by an (optional) update_id
         (as opposed to the event ID in /v0/state/acs, which was not BFT-safe).
         The update_id is the ID of the update in which the contract was created, and can be used to correlate with updates returned by /v2/updates.
@@ -704,7 +706,7 @@ paths:
       x-jvm-package: scan
       operationId: "getHoldingsStateAtV2"
       description: |
-        Returns the active amulet contracts for a given migration id and record time, in creation date ascending order, paged.
+        Returns the active amulet contracts for a given record time and optional migration ID, in creation date ascending order, paged.
       requestBody:
         required: true
         content:
@@ -732,7 +734,7 @@ paths:
       x-jvm-package: scan
       operationId: "getHoldingsSummaryAt"
       description: |
-        Deprecated. Please use /v1/holdings/summary instead. Returns the summary of active amulet contracts for a given migration id and record time, for the given parties.
+        Deprecated. Please use /v1/holdings/summary instead. Returns the summary of active amulet contracts for a given record time and optional migration ID, for the given parties.
         This is an aggregate of `/v0/holdings/state` by owner party ID with better performance than client-side computation.
       requestBody:
         required: true
@@ -760,7 +762,7 @@ paths:
       x-jvm-package: scan
       operationId: "getHoldingsSummaryAtV1"
       description: |
-        Returns the summary of active amulet contracts for a given migration id and record time, for the given parties.
+        Returns the summary of active amulet contracts for a given record time and optional migration ID, for the given parties.
         This is an aggregate of `/v0/holdings/state` by owner party ID with better performance than client-side computation.
         Unlike /v0/holdings/summary, this version does not include holding fee fields
         as they do not express a meaningful aggregate value.
@@ -2321,20 +2323,21 @@ components:
     UpdateHistoryRequestAfter:
       type: object
       required:
-        - after_migration_id
         - after_record_time
       properties:
         after_migration_id:
           type: integer
           format: int64
           description: |
-            The migration id from which to start returning transactions. This is inclusive.
+            The migration ID from which to start returning updates or events. This is inclusive.
+            If omitted, Scan infers the migration ID from `after_record_time` and returns HTTP 400
+            if the timestamp is ambiguous across overlapping migrations. For `/v0/updates`, the
+            minimum record time is also ambiguous if more than one migration exists.
         after_record_time:
           type: string
           description: |
-            The record time to start returning transactions from. This only affects
-            transactions with the same migration id as after_migration_id. Higher migration ids
-            are always considered to be later.
+            Only updates or events strictly after this time are returned for the requested or inferred
+            migration. Higher migration IDs are always considered later.
     UpdateHistoryRequest:
       type: object
       required:
@@ -2899,7 +2902,6 @@ components:
     AcsRequestV2:
       type: object
       required:
-        - migration_id
         - record_time
         - page_size
       properties:
@@ -2907,7 +2909,9 @@ components:
           type: integer
           format: int64
           description: |
-            The migration id for which to return the ACS.
+            The migration ID of the snapshot to query. If omitted, Scan selects a snapshot across
+            migrations using `record_time` and `record_time_match`. Scan returns HTTP 400 if the
+            selected timestamp occurs in multiple migrations.
         record_time:
           type: string
           format: date-time
@@ -2957,7 +2961,6 @@ components:
     HoldingsStateRequestV2: # subset of AcsRequestV2
       type: object
       required:
-        - migration_id
         - record_time
         - page_size
         - owner_party_ids
@@ -2966,7 +2969,9 @@ components:
           type: integer
           format: int64
           description: |
-            The migration id for which to return the ACS.
+            The migration ID of the snapshot to query. If omitted, Scan selects a snapshot across
+            migrations using `record_time` and `record_time_match`. Scan returns HTTP 400 if the
+            selected timestamp occurs in multiple migrations.
         record_time:
           type: string
           format: date-time
@@ -3008,7 +3013,6 @@ components:
     HoldingsSummaryRequest:
       type: object
       required:
-        - migration_id
         - record_time
         - owner_party_ids
       properties:
@@ -3016,7 +3020,9 @@ components:
           type: integer
           format: int64
           description: |
-            The migration id for which to return the summary.
+            The migration ID of the snapshot to query. If omitted, Scan selects a snapshot across
+            migrations using `record_time` and `record_time_match`. Scan returns HTTP 400 if the
+            selected timestamp occurs in multiple migrations.
         record_time:
           type: string
           format: date-time
@@ -3051,7 +3057,6 @@ components:
     HoldingsSummaryRequestV1:
       type: object
       required:
-        - migration_id
         - record_time
         - owner_party_ids
       properties:
@@ -3059,7 +3064,9 @@ components:
           type: integer
           format: int64
           description: |
-            The migration id for which to return the summary.
+            The migration ID of the snapshot to query. If omitted, Scan selects a snapshot across
+            migrations using `record_time` and `record_time_match`. Scan returns HTTP 400 if the
+            selected timestamp occurs in multiple migrations.
         record_time:
           type: string
           format: date-time
@@ -3113,7 +3120,7 @@ components:
           type: string
           format: date-time
         migration_id:
-          description: The same `migration_id` as in the request.
+          description: The migration ID of the snapshot, inferred when omitted from the request.
           type: integer
           format: int64
         created_events:
@@ -3144,7 +3151,7 @@ components:
           type: string
           format: date-time
         migration_id:
-          description: The same `migration_id` as in the request.
+          description: The migration ID of the snapshot, inferred when omitted from the request.
           type: integer
           format: int64
         computed_as_of_round:
@@ -3218,7 +3225,7 @@ components:
           type: string
           format: date-time
         migration_id:
-          description: The same `migration_id` as in the request.
+          description: The migration ID of the snapshot, inferred when omitted from the request.
           type: integer
           format: int64
         summaries:

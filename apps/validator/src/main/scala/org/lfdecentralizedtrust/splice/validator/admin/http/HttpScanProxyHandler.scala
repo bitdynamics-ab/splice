@@ -120,7 +120,7 @@ class HttpScanProxyHandler(
       for {
         summaryOpt <- scanConnection.getHoldingsSummaryAt(
           CantonTimestamp.assertFromInstant(body.recordTime.toInstant),
-          body.migrationId,
+          migrationId = body.migrationId,
           body.ownerPartyIds.map(PartyId.tryFromProtoPrimitive),
           body.recordTimeMatch,
           body.asOfRound,
@@ -145,7 +145,7 @@ class HttpScanProxyHandler(
       for {
         summaryOpt <- scanConnection.getHoldingsSummaryAtV1(
           CantonTimestamp.assertFromInstant(body.recordTime.toInstant),
-          body.migrationId,
+          migrationId = body.migrationId,
           body.ownerPartyIds.map(PartyId.tryFromProtoPrimitive),
           body.recordTimeMatch,
         )

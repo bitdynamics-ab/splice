@@ -380,7 +380,7 @@ abstract class ScanAppReference(
       )
     }
 
-  def getDateOfMostRecentSnapshotBefore(before: CantonTimestamp, migrationId: Long) =
+  def getDateOfMostRecentSnapshotBefore(before: CantonTimestamp, migrationId: Option[Long]) =
     consoleEnvironment.run {
       httpCommand(
         HttpScanAppClient.GetDateOfMostRecentSnapshotBefore(
@@ -390,7 +390,7 @@ abstract class ScanAppReference(
       )
     }
 
-  def getDateOfFirstSnapshotAfter(after: CantonTimestamp, migrationId: Long) =
+  def getDateOfFirstSnapshotAfter(after: CantonTimestamp, migrationId: Option[Long]) =
     consoleEnvironment.run {
       httpCommand(
         HttpScanAppClient.GetDateOfFirstSnapshotAfter(
@@ -402,7 +402,7 @@ abstract class ScanAppReference(
 
   def getAcsSnapshotAtV2(
       at: CantonTimestamp,
-      migrationId: Long,
+      migrationId: Option[Long],
       recordTimeMatch: Option[definitions.AcsRequestV2.RecordTimeMatch] = Some(
         definitions.AcsRequestV2.RecordTimeMatch.Exact
       ),
@@ -431,7 +431,7 @@ abstract class ScanAppReference(
 
   def getHoldingsStateAtV2(
       at: CantonTimestamp,
-      migrationId: Long,
+      migrationId: Option[Long],
       partyIds: Vector[PartyId],
       recordTimeMatch: Option[definitions.HoldingsStateRequestV2.RecordTimeMatch] = Some(
         definitions.HoldingsStateRequestV2.RecordTimeMatch.Exact
@@ -458,7 +458,7 @@ abstract class ScanAppReference(
 
   def getHoldingsSummaryAt(
       at: CantonTimestamp,
-      migrationId: Long,
+      migrationId: Option[Long],
       ownerPartyIds: Vector[PartyId] = Vector.empty,
       recordTimeMatch: Option[definitions.HoldingsSummaryRequest.RecordTimeMatch] = Some(
         definitions.HoldingsSummaryRequest.RecordTimeMatch.Exact
@@ -479,7 +479,7 @@ abstract class ScanAppReference(
 
   def getHoldingsSummaryAtV1(
       at: CantonTimestamp,
-      migrationId: Long,
+      migrationId: Option[Long],
       ownerPartyIds: Vector[PartyId] = Vector.empty,
       recordTimeMatch: Option[definitions.HoldingsSummaryRequestV1.RecordTimeMatch] = Some(
         definitions.HoldingsSummaryRequestV1.RecordTimeMatch.Exact
@@ -499,7 +499,7 @@ abstract class ScanAppReference(
   @deprecated(message = "Use getUpdateHistory instead", since = "0.2.5")
   def getUpdateHistoryV0(
       count: Int,
-      after: Option[(Long, String)],
+      after: Option[(Option[Long], String)],
       lossless: Boolean,
   ): Seq[UpdateHistoryItem] = {
     consoleEnvironment.run {
@@ -512,7 +512,7 @@ abstract class ScanAppReference(
   @deprecated(message = "Use getUpdateHistory instead", since = "0.4.2")
   def getUpdateHistoryV1(
       count: Int,
-      after: Option[(Long, String)],
+      after: Option[(Option[Long], String)],
       encoding: definitions.DamlValueEncoding,
   ): Seq[UpdateHistoryItem] = {
     consoleEnvironment.run {
@@ -524,7 +524,7 @@ abstract class ScanAppReference(
 
   def getUpdateHistory(
       count: Int,
-      after: Option[(Long, String)],
+      after: Option[(Option[Long], String)],
       encoding: definitions.DamlValueEncoding,
   ): Seq[UpdateHistoryItemV2] = {
     consoleEnvironment.run {
@@ -552,7 +552,7 @@ abstract class ScanAppReference(
 
   def getEventHistory(
       count: Int,
-      after: Option[(Long, String)],
+      after: Option[(Option[Long], String)],
       encoding: definitions.DamlValueEncoding,
   ): Seq[definitions.EventHistoryItem] = {
     consoleEnvironment.run {

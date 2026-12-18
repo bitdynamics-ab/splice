@@ -206,7 +206,7 @@ class SingleScanConnection private[client] (
 
   override def getHoldingsSummaryAt(
       at: CantonTimestamp,
-      migrationId: Long,
+      migrationId: Option[Long],
       ownerPartyIds: Vector[PartyId],
       recordTimeMatch: Option[RecordTimeMatch],
       asOfRound: Option[Long],
@@ -225,7 +225,7 @@ class SingleScanConnection private[client] (
 
   override def getHoldingsSummaryAtV1(
       at: CantonTimestamp,
-      migrationId: Long,
+      migrationId: Option[Long],
       ownerPartyIds: Vector[PartyId],
       recordTimeMatch: Option[HoldingsSummaryRequestV1.RecordTimeMatch],
   )(implicit tc: TraceContext): Future[Option[HoldingsSummaryResponseV1]] = {

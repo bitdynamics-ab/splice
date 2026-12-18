@@ -244,7 +244,7 @@ class ScanIntegrationTest
       (
         "/api/scan/v2/state/acs",
         "party_ids",
-        () => sv1ScanBackend.getAcsSnapshotAtV2(at, migrationId, partyIds = Some(parties)),
+        () => sv1ScanBackend.getAcsSnapshotAtV2(at, Some(migrationId), partyIds = Some(parties)),
       ),
       (
         "/api/scan/v2/state/acs",
@@ -252,7 +252,7 @@ class ScanIntegrationTest
         () =>
           sv1ScanBackend.getAcsSnapshotAtV2(
             at,
-            migrationId,
+            Some(migrationId),
             templates = Some {
               val pqn = PackageQualifiedName fromJavaCodegenCompanion AmuletRules.COMPANION
               Vector.fill(tooMany)(pqn)
@@ -262,17 +262,17 @@ class ScanIntegrationTest
       (
         "/api/scan/v2/holdings/state",
         "owner_party_ids",
-        () => sv1ScanBackend.getHoldingsStateAtV2(at, migrationId, parties),
+        () => sv1ScanBackend.getHoldingsStateAtV2(at, Some(migrationId), parties),
       ),
       (
         "/api/scan/v0/holdings/summary",
         "owner_party_ids",
-        () => sv1ScanBackend.getHoldingsSummaryAt(at, migrationId, parties),
+        () => sv1ScanBackend.getHoldingsSummaryAt(at, Some(migrationId), parties),
       ),
       (
         "/api/scan/v1/holdings/summary",
         "owner_party_ids",
-        () => sv1ScanBackend.getHoldingsSummaryAtV1(at, migrationId, parties),
+        () => sv1ScanBackend.getHoldingsSummaryAtV1(at, Some(migrationId), parties),
       ),
       (
         "/api/scan/v0/voterequest",

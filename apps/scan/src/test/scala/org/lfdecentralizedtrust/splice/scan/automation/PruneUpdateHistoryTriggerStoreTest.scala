@@ -69,7 +69,7 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
     val acsSnapshotStore = mock[AcsSnapshotStore]
     when(
       acsSnapshotStore.lookupSnapshotAtOrBefore(
-        eqTo(store.domainMigrationId),
+        eqTo(Some(store.domainMigrationId)),
         eqTo(CantonTimestamp.MaxValue),
         eqTo(false),
       )(any[TraceContext])

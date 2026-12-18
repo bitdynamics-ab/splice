@@ -161,7 +161,7 @@ abstract class AcsSnapshotTriggerBase(
   protected def getLatestSnapshot(migrationId: Long)(implicit
       tc: TraceContext
   ): Future[Option[AcsSnapshotInfo]] = {
-    store.lookupSnapshotAtOrBefore(migrationId, CantonTimestamp.MaxValue)
+    store.lookupSnapshotAtOrBefore(Some(migrationId), CantonTimestamp.MaxValue)
   }
 
   protected def getMinRecordTime(migrationId: Long)(implicit

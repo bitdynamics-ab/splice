@@ -152,7 +152,7 @@ class ScanTimeBasedIntegrationTest
     val snapshot1 = eventually() {
       val snapshot1 = sv1ScanBackend.getDateOfMostRecentSnapshotBefore(
         getLedgerTime,
-        migrationId,
+        Some(migrationId),
       )
       snapshot1 should not be None
       snapshot1.value.toInstant shouldBe >(startTime.toInstant)
@@ -175,20 +175,23 @@ class ScanTimeBasedIntegrationTest
     val snapshotAfter = eventually() {
       val snapshotAfter = sv1ScanBackend.getDateOfMostRecentSnapshotBefore(
         getLedgerTime,
-        migrationId,
+        Some(migrationId),
       )
       snapshot1 should not(be(snapshotAfter))
       snapshotAfter
     }
 
-    sv1ScanBackend.getDateOfFirstSnapshotAfter(startTime, 0).value shouldBe snapshot1.value
+    sv1ScanBackend.getDateOfFirstSnapshotAfter(startTime, Some(0L)).value shouldBe snapshot1.value
     sv1ScanBackend
-      .getDateOfFirstSnapshotAfter(CantonTimestamp.tryFromInstant(snapshot1.value.toInstant), 0)
+      .getDateOfFirstSnapshotAfter(
+        CantonTimestamp.tryFromInstant(snapshot1.value.toInstant),
+        Some(0L),
+      )
       .value shouldBe snapshotAfter.value
 
     val snapshotAfterData = sv1ScanBackend.getAcsSnapshotAtV2(
       CantonTimestamp.assertFromInstant(snapshotAfter.value.toInstant),
-      migrationId,
+      Some(migrationId),
       templates = Some(
         Vector(
           PackageQualifiedName.fromJavaCodegenCompanion(Amulet.COMPANION),
@@ -205,7 +208,7 @@ class ScanTimeBasedIntegrationTest
     // afOrBefore should return the same ACS snapshot as the exact time given by snapshotAfter
     val snapshotAtOrBeforeAfterData = sv1ScanBackend.getAcsSnapshotAtV2(
       CantonTimestamp.assertFromInstant(atOrBefore.toInstant),
-      migrationId,
+      Some(migrationId),
       recordTimeMatch = Some(definitions.AcsRequestV2.RecordTimeMatch.AtOrBefore),
       templates = Some(
         Vector(
@@ -221,7 +224,7 @@ class ScanTimeBasedIntegrationTest
 
     sv1ScanBackend.getAcsSnapshotAtV2(
       CantonTimestamp.assertFromInstant(atOrBefore.toInstant),
-      migrationId,
+      Some(migrationId),
       recordTimeMatch = Some(definitions.AcsRequestV2.RecordTimeMatch.Exact),
       templates = Some(
         Vector(
@@ -250,7 +253,7 @@ class ScanTimeBasedIntegrationTest
       val snapshotAfterCts = CantonTimestamp.assertFromInstant(snapshotAfter.value.toInstant)
       val holdingsStateV2 = sv1ScanBackend.getHoldingsStateAtV2(
         snapshotAfterCts,
-        migrationId,
+        Some(migrationId),
         partyIds = Vector(aliceUserParty),
       )
       inside(holdingsStateV2) { case Some(holdings) =>
@@ -259,7 +262,7 @@ class ScanTimeBasedIntegrationTest
 
       val holdingsSummary = sv1ScanBackend.getHoldingsSummaryAt(
         snapshotAfterCts,
-        migrationId,
+        Some(migrationId),
         ownerPartyIds = Vector(aliceUserParty),
       )
 
@@ -271,7 +274,7 @@ class ScanTimeBasedIntegrationTest
 
       val holdingsSummaryV1 = sv1ScanBackend.getHoldingsSummaryAtV1(
         snapshotAfterCts,
-        migrationId,
+        Some(migrationId),
         ownerPartyIds = Vector(aliceUserParty),
       )
 
@@ -301,7 +304,7 @@ class ScanTimeBasedIntegrationTest
       // multi-party support at the HTTP endpoint level
       val holdingsSummaryV1MultiParty = sv1ScanBackend.getHoldingsSummaryAtV1(
         snapshotAfterCts,
-        migrationId,
+        Some(migrationId),
         ownerPartyIds = Vector(aliceUserParty, bobUserParty),
       )
       inside(holdingsSummaryV1MultiParty) { case Some(res) =>
@@ -319,7 +322,7 @@ class ScanTimeBasedIntegrationTest
       val atOrBeforeCts = CantonTimestamp.assertFromInstant(atOrBefore.toInstant)
       val holdingsStateAtOrBefore = sv1ScanBackend.getHoldingsStateAtV2(
         atOrBeforeCts,
-        migrationId,
+        Some(migrationId),
         partyIds = Vector(aliceUserParty),
         recordTimeMatch = Some(definitions.HoldingsStateRequestV2.RecordTimeMatch.AtOrBefore),
       )
@@ -330,14 +333,14 @@ class ScanTimeBasedIntegrationTest
 
       sv1ScanBackend.getHoldingsStateAtV2(
         atOrBeforeCts,
-        migrationId,
+        Some(migrationId),
         partyIds = Vector(aliceUserParty),
         recordTimeMatch = Some(definitions.HoldingsStateRequestV2.RecordTimeMatch.Exact),
       ) shouldBe None
 
       val holdingsSummaryAtOrBefore = sv1ScanBackend.getHoldingsSummaryAt(
         atOrBeforeCts,
-        migrationId,
+        Some(migrationId),
         ownerPartyIds = Vector(aliceUserParty),
         recordTimeMatch = Some(definitions.HoldingsSummaryRequest.RecordTimeMatch.AtOrBefore),
         // as_of_round defaults to the earliest open mining round at request time, and the
@@ -349,14 +352,14 @@ class ScanTimeBasedIntegrationTest
 
       sv1ScanBackend.getHoldingsSummaryAt(
         atOrBeforeCts,
-        migrationId,
+        Some(migrationId),
         ownerPartyIds = Vector(aliceUserParty),
         recordTimeMatch = Some(definitions.HoldingsSummaryRequest.RecordTimeMatch.Exact),
       ) shouldBe None
 
       val holdingsSummaryV1AtOrBefore = sv1ScanBackend.getHoldingsSummaryAtV1(
         atOrBeforeCts,
-        migrationId,
+        Some(migrationId),
         ownerPartyIds = Vector(aliceUserParty),
         recordTimeMatch = Some(definitions.HoldingsSummaryRequestV1.RecordTimeMatch.AtOrBefore),
       )
@@ -364,7 +367,7 @@ class ScanTimeBasedIntegrationTest
 
       sv1ScanBackend.getHoldingsSummaryAtV1(
         atOrBeforeCts,
-        migrationId,
+        Some(migrationId),
         ownerPartyIds = Vector(aliceUserParty),
         recordTimeMatch = Some(definitions.HoldingsSummaryRequestV1.RecordTimeMatch.Exact),
       ) shouldBe None
@@ -381,7 +384,7 @@ class ScanTimeBasedIntegrationTest
 
       // wait for latest ACS snapshots to be created
       sv1ScanBackend
-        .getDateOfMostRecentSnapshotBefore(endTime, 0)
+        .getDateOfMostRecentSnapshotBefore(endTime, Some(0L))
         .value
         .toInstant shouldBe >=(lastMidnight)
 
@@ -445,7 +448,7 @@ class ScanTimeBasedIntegrationTest
       val acsAtMidnightFromScan = sv1ScanBackend
         .getAcsSnapshotAtV2(
           CantonTimestamp.assertFromInstant(lastMidnight),
-          0,
+          Some(0L),
           damlValueEncoding = Some(definitions.DamlValueEncoding.LedgerApiJson),
         )
         .value
@@ -481,7 +484,7 @@ class ScanTimeBasedIntegrationTest
           .flatMap { key =>
             val out = new ByteArrayOutputStream()
             sv1ScanBackend.bulkStorageDownload(key, out).futureValue
-            uncompressAndDecode(
+            uncompressAndDecode[definitions.UpdateHistoryItemV2](
               ByteString(out.toByteArray),
               io.circe.parser.decode[definitions.UpdateHistoryItemV2],
             )

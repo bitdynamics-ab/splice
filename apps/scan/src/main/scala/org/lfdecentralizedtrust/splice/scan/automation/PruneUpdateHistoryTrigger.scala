@@ -62,7 +62,7 @@ class PruneUpdateHistoryTrigger(
                   Some(BulkObjectKind.Updates)
                 )
                 latestSnapshot <- acsSnapshotStore.lookupSnapshotAtOrBefore(
-                  updateHistory.domainMigrationId,
+                  Some(updateHistory.domainMigrationId),
                   CantonTimestamp.MaxValue,
                 )
                 days <- updateHistory.listDatesWithAnyPartition()

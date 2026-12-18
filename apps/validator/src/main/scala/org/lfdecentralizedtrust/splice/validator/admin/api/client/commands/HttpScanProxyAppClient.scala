@@ -81,7 +81,7 @@ object HttpScanProxyAppClient {
 
   case class GetHoldingsSummaryAt(
       at: CantonTimestamp,
-      migrationId: Long,
+      migrationId: Option[Long],
       ownerPartyIds: Vector[PartyId],
       recordTimeMatch: Option[definitions.HoldingsSummaryRequest.RecordTimeMatch],
       asOfRound: Option[Long],
@@ -92,11 +92,11 @@ object HttpScanProxyAppClient {
     override def submitRequest(client: ScanproxyClient, headers: List[HttpHeader]) =
       client.getHoldingsSummaryAt(
         definitions.HoldingsSummaryRequest(
-          migrationId,
-          at.toInstant.atOffset(java.time.ZoneOffset.UTC),
-          recordTimeMatch,
-          ownerPartyIds.map(_.toProtoPrimitive),
-          asOfRound,
+          migrationId = migrationId,
+          recordTime = at.toInstant.atOffset(java.time.ZoneOffset.UTC),
+          recordTimeMatch = recordTimeMatch,
+          ownerPartyIds = ownerPartyIds.map(_.toProtoPrimitive),
+          asOfRound = asOfRound,
         ),
         headers,
       )
@@ -109,7 +109,7 @@ object HttpScanProxyAppClient {
 
   case class GetHoldingsSummaryAtV1(
       at: CantonTimestamp,
-      migrationId: Long,
+      migrationId: Option[Long],
       ownerPartyIds: Vector[PartyId],
       recordTimeMatch: Option[definitions.HoldingsSummaryRequestV1.RecordTimeMatch],
   ) extends ScanProxyBaseCommand[scanProxy.GetHoldingsSummaryAtV1Response, Option[
@@ -119,10 +119,10 @@ object HttpScanProxyAppClient {
     override def submitRequest(client: ScanproxyClient, headers: List[HttpHeader]) =
       client.getHoldingsSummaryAtV1(
         definitions.HoldingsSummaryRequestV1(
-          migrationId,
-          at.toInstant.atOffset(java.time.ZoneOffset.UTC),
-          recordTimeMatch,
-          ownerPartyIds.map(_.toProtoPrimitive),
+          migrationId = migrationId,
+          recordTime = at.toInstant.atOffset(java.time.ZoneOffset.UTC),
+          recordTimeMatch = recordTimeMatch,
+          ownerPartyIds = ownerPartyIds.map(_.toProtoPrimitive),
         ),
         headers,
       )

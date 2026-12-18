@@ -51,7 +51,7 @@ class EventHistorySanityCheckPlugin(
   @tailrec
   private def paginateEventHistory(
       scan: ScanAppBackendReference,
-      after: Option[(Long, String)],
+      after: Option[(Option[Long], String)],
       acc: Chain[EventHistoryItem],
   ): Chain[EventHistoryItem] = {
     val result = scan.getEventHistory(10, after, encoding = LedgerApiJson)
@@ -109,7 +109,7 @@ class EventHistorySanityCheckPlugin(
         case members.UpdateHistoryReassignment(_) =>
           throw new IllegalStateException("This is most certainly not a Reassignment")
         case members.UpdateHistoryTransactionV2(value) =>
-          (value.migrationId, value.recordTime)
+          (Some(value.migrationId), value.recordTime)
       }
 
       val otherScanHistory = paginateEventHistory(otherScan, Some(otherStart), Chain.empty).toVector
@@ -139,19 +139,19 @@ class EventHistorySanityCheckPlugin(
     }
   }
 
-  private def eventCursor(item: EventHistoryItem): Option[(Long, String)] = {
+  private def eventCursor(item: EventHistoryItem): Option[(Option[Long], String)] = {
     val updateCursor = item.update.flatMap {
       case UpdateHistoryItemV2.members.UpdateHistoryTransactionV2(tx) =>
-        Some((tx.migrationId, tx.recordTime))
+        Some((Some(tx.migrationId), tx.recordTime))
       case UpdateHistoryItemV2.members.UpdateHistoryReassignment(reassignment) =>
         reassignment.event match {
           case reassignmentMembers.UpdateHistoryAssignment(event) =>
-            Some((event.migrationId, reassignment.recordTime))
+            Some((Some(event.migrationId), reassignment.recordTime))
           case reassignmentMembers.UpdateHistoryUnassignment(event) =>
-            Some((event.migrationId, reassignment.recordTime))
+            Some((Some(event.migrationId), reassignment.recordTime))
         }
     }
-    updateCursor.orElse(item.verdict.map(v => (v.migrationId, v.recordTime)))
+    updateCursor.orElse(item.verdict.map(v => (Some(v.migrationId), v.recordTime)))
   }
 
   private def makeComparable(item: EventHistoryItem): EventHistoryItem = {
